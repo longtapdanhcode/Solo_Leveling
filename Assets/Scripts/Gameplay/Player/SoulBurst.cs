@@ -171,8 +171,15 @@ namespace MicroArena.Gameplay.Player
             {
                 _queryConfig = ScriptableObject.CreateInstance<CombatQueryConfig>();
             }
+            if (_player == null) _player = GetComponent<PlayerController>();
+            if (_health == null) _health = GetComponent<Health>();
             _query = new DamageableQuery(_queryConfig.MaxQueryColliders);
-            _action = _actions.FindActionMap(ActionMapName, true).FindAction(ActionName, true);
+            if (_actions == null) _actions = InputSystem.actions;
+            if (_actions != null)
+            {
+                var map = _actions.FindActionMap(ActionMapName, false);
+                _action = map?.FindAction(ActionName, false);
+            }
 
             // Debug switches never reach a release player: Debug.isDebugBuild is true only in the Editor and development builds.
             if (Debug.isDebugBuild)
@@ -189,7 +196,7 @@ namespace MicroArena.Gameplay.Player
 
         private void OnEnable()
         {
-            _action.Enable();
+            _action?.Enable();
             if (_director != null)
             {
                 _director.OnEnemyKilled += RegisterKill;
@@ -199,7 +206,7 @@ namespace MicroArena.Gameplay.Player
 
         private void OnDisable()
         {
-            _action.Disable();
+            _action?.Disable();
             if (_director != null)
             {
                 _director.OnEnemyKilled -= RegisterKill;
@@ -217,7 +224,9 @@ namespace MicroArena.Gameplay.Player
 
         private void Update()
         {
-            if (_action.WasPressedThisFrame())
+            bool burstPressed = (_action != null && _action.WasPressedThisFrame()) ||
+                                (Keyboard.current != null && Keyboard.current.qKey.wasPressedThisFrame);
+            if (burstPressed)
             {
                 TryActivate();
             }

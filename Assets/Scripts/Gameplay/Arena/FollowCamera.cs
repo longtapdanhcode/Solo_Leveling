@@ -35,6 +35,7 @@ namespace MicroArena.Gameplay.Arena
 
         private void LateUpdate()
         {
+            if (_target == null) return;
             Vector3 focus = _target.position + _shakeOffset;
             transform.position = focus + _offset;
             transform.LookAt(focus);

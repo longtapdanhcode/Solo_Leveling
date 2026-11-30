@@ -24,6 +24,9 @@ namespace MicroArena.Gameplay.Enemies
         private State _state = State.Chasing;
         private float _timer;
 
+        /// <summary>Raised when the crawler begins its lunge windup.</summary>
+        public event System.Action OnAttackStarted;
+
         /// <inheritdoc />
         protected override void Act(float deltaTime)
         {
@@ -34,6 +37,7 @@ namespace MicroArena.Gameplay.Enemies
                     {
                         _state = State.WindingUp;
                         _timer = Config.LungeWindup;
+                        OnAttackStarted?.Invoke();
                     }
                     else
                     {

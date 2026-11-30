@@ -192,6 +192,7 @@ namespace MicroArena.UI
         private void ShowWave(int wave)
         {
             _waveText.text = string.Format(_waveFormat, wave, _director.WaveCount);
+            GameSettings.RecordWave(wave);
         }
 
         private void ShowRemaining(int remaining, int target)

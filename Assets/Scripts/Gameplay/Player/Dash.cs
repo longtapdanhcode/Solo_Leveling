@@ -59,35 +59,62 @@ namespace MicroArena.Gameplay.Player
 
         private void Awake()
         {
+            if (_config == null) _config = ScriptableObject.CreateInstance<PlayerConfig>();
+            if (_player == null) _player = GetComponent<PlayerController>();
+            if (_health == null) _health = GetComponent<Health>();
             _model = new DashModel(_config);
             _model.OnChargesChanged += (current, max) => OnChargesChanged?.Invoke(current, max);
-            _dashAction = _actions.FindActionMap(ActionMapName, true).FindAction(DashActionName, true);
+            if (_actions == null) _actions = InputSystem.actions;
+            if (_actions != null)
+            {
+                var map = _actions.FindActionMap(ActionMapName, false);
+                _dashAction = map?.FindAction(DashActionName, false);
+            }
         }
 
         private void OnEnable()
         {
-            _dashAction.Enable();
+            _dashAction?.Enable();
         }
 
         private void OnDisable()
         {
-            _dashAction.Disable();
+            _dashAction?.Disable();
             if (_model != null && _model.State == DashState.Dashing)
             {
                 _model.Reset();
-                _player.SetMovementLocked(false);
+                _player?.SetMovementLocked(false);
             }
         }
 
         private void Update()
         {
             // No dash while a pause owner (card pick) is held: it would place decoys or meteors behind the screen.
-            if (_health.IsAlive && !GamePause.IsPaused && _dashAction.WasPressedThisFrame() && _model.TryStart())
+            bool dashPressed = (_dashAction != null && _dashAction.WasPressedThisFrame()) ||
+                               (Keyboard.current != null && Keyboard.current.spaceKey.wasPressedThisFrame);
+            if ((_health == null || _health.IsAlive) && !GamePause.IsPaused && dashPressed && _model.TryStart())
             {
-                _direction = _player.MoveDirection.sqrMagnitude > 0f ? _player.MoveDirection.normalized : _player.FacingDirection;
+                if (_player != null)
+                {
+                    _player.RefreshMoveDirection();
+                }
+
+                if (_player != null && _player.MoveDirection.sqrMagnitude > 0.01f)
+                {
+                    _direction = _player.MoveDirection.normalized;
+                }
+                else
+                {
+                    Vector3 fwd = transform.forward;
+                    fwd.y = 0f;
+                    _direction = fwd.sqrMagnitude > 0.01f ? fwd.normalized : (_player != null ? _player.FacingDirection : Vector3.forward);
+                }
+
                 _previousProgress = 0f;
-                _health.GrantInvulnerability(_config.DashInvulnerability);
-                _player.SetMovementLocked(true);
+                _health?.GrantInvulnerability(_config.DashInvulnerability);
+                _player?.SetMovementLocked(true);
+                _player?.SetFacing(_direction);
+                transform.rotation = Quaternion.LookRotation(_direction, Vector3.up);
                 OnDashStarted?.Invoke(transform.position);
             }
 
@@ -98,9 +125,11 @@ namespace MicroArena.Gameplay.Player
             {
                 transform.position += _direction * (_config.DashDistance * (_model.Progress - _previousProgress));
                 _previousProgress = _model.Progress;
+                transform.rotation = Quaternion.LookRotation(_direction, Vector3.up);
                 if (!IsDashing)
                 {
-                    _player.SetMovementLocked(false);
+                    _player?.SetMovementLocked(false);
+                    _player?.SetFacing(_direction);
                 }
             }
         }

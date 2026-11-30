@@ -101,23 +101,25 @@ namespace MicroArena.Gameplay.Editor
             EnemyConfig huskConfig = GetOrCreateAsset($"{DataFolder}/EnemyConfig_VolatileHusk.asset", () => EnemyConfig.CreateDefault(EnemyKind.VolatileHusk));
             BossConfig bossConfig = GetOrCreateAsset($"{DataFolder}/BossConfig.asset", () => ScriptableObject.CreateInstance<BossConfig>());
 
+            ModelReplacer.BuildAllAnimatorControllers();
+
             Projectile projectilePrefab = GetOrCreatePrefab<Projectile>($"{PrefabsFolder}/Projectile.prefab", () => BuildProjectile(projectileMat));
             Crawler crawlerPrefab = GetOrCreatePrefab<Crawler>($"{PrefabsFolder}/Crawler.prefab",
-                () => BuildEnemy<Crawler>("Crawler", PrimitiveType.Cube, new Vector3(0.9f, 0.6f, 0.9f), crawlerMat, crawlerConfig, queryConfig));
+                () => BuildEnemy<Crawler>("Crawler", "Assets/Models/Crawler/Crawler.fbx", "Assets/Animations/Crawler.controller", Vector3.one * 0.7f, new Vector3(0f, 0.6f, 0f), 0.65f, 1.3f, crawlerConfig, queryConfig));
             VoidCaster casterPrefab = GetOrCreatePrefab<VoidCaster>($"{PrefabsFolder}/VoidCaster.prefab", () =>
             {
-                GameObject go = BuildEnemy<VoidCaster>("VoidCaster", PrimitiveType.Capsule, new Vector3(0.8f, 1f, 0.8f), casterMat, casterConfig, queryConfig);
+                GameObject go = BuildEnemy<VoidCaster>("VoidCaster", "Assets/Models/VoidCaster/VoidCaster.fbx", "Assets/Animations/VoidCaster.controller", Vector3.one * 0.9f, new Vector3(0f, 1.1f, 0f), 0.5f, 2.2f, casterConfig, queryConfig);
                 var so = new SerializedObject(go.GetComponent<VoidCaster>());
                 so.FindProperty("_projectilePrefab").objectReferenceValue = projectilePrefab;
                 so.ApplyModifiedPropertiesWithoutUndo();
                 return go;
             });
             VolatileHusk huskPrefab = GetOrCreatePrefab<VolatileHusk>($"{PrefabsFolder}/VolatileHusk.prefab",
-                () => BuildEnemy<VolatileHusk>("VolatileHusk", PrimitiveType.Sphere, Vector3.one * 0.8f, huskMat, huskConfig, queryConfig));
+                () => BuildEnemy<VolatileHusk>("VolatileHusk", "Assets/Models/VolatileHusk/VolatileHusk.fbx", "Assets/Animations/VolatileHusk.controller", Vector3.one * 0.75f, new Vector3(0f, 0.9f, 0f), 0.6f, 1.8f, huskConfig, queryConfig));
             GargoyleTyrant gargoylePrefab = GetOrCreatePrefab<GargoyleTyrant>($"{PrefabsFolder}/GargoyleTyrant.prefab",
-                () => BuildBoss<GargoyleTyrant>("GargoyleTyrant", PrimitiveType.Cube, new Vector3(2.4f, 2f, 2.4f), gargoyleMat, bossConfig, telegraphMat, queryConfig));
+                () => BuildBoss<GargoyleTyrant>("GargoyleTyrant", "Assets/Models/GargoyleBoss/Gargoyle Boss.fbx", "Assets/Animations/GargoyleBoss.controller", Vector3.one * 1.3f, new Vector3(0f, 1.1f, 0f), 0.8f, 2.2f, bossConfig, telegraphMat, queryConfig));
             VoidWarden wardenPrefab = GetOrCreatePrefab<VoidWarden>($"{PrefabsFolder}/VoidWarden.prefab",
-                () => BuildBoss<VoidWarden>("VoidWarden", PrimitiveType.Capsule, new Vector3(1.6f, 1.8f, 1.6f), wardenMat, bossConfig, telegraphMat, queryConfig));
+                () => BuildBoss<VoidWarden>("VoidWarden", "Assets/Models/VoidWardenBoss/Void Warden Boss.fbx", "Assets/Animations/VoidWardenBoss.controller", Vector3.one * 1.25f, new Vector3(0f, 1.05f, 0f), 0.7f, 2.1f, bossConfig, telegraphMat, queryConfig));
 
             var actions = AssetDatabase.LoadAssetAtPath<InputActionAsset>(InputActionsPath);
             if (actions == null)
@@ -125,7 +127,7 @@ namespace MicroArena.Gameplay.Editor
                 throw new InvalidOperationException($"ArenaSceneBuilder: input actions not found at {InputActionsPath}.");
             }
             PlayerController kaelenPrefab = GetOrCreatePrefab<PlayerController>($"{PrefabsFolder}/Kaelen.prefab",
-                () => BuildKaelen(kaelenMat, kaelenFacingMat, playerConfig, queryConfig, actions));
+                () => BuildKaelen(playerConfig, queryConfig, actions));
 
             var pools = new PoolPrefabs
             {
@@ -449,57 +451,108 @@ namespace MicroArena.Gameplay.Editor
 
         // Enemies stay on the Default layer, which Kaelen's "everything" masks include. The root position rests the
         // body on the floor; WaveDirector reuses that height at spawn.
-        private static GameObject BuildEnemy<T>(string name, PrimitiveType shape, Vector3 scale, Material material,
+        private static GameObject BuildEnemy<T>(string name, string fbxPath, string ctrlPath, Vector3 modelScale, Vector3 colCenter, float colRadius, float colHeight,
             EnemyConfig config, CombatQueryConfig queryConfig) where T : EnemyBase
         {
-            GameObject go = BuildBody(name, shape, scale, material);
+            var go = new GameObject(name);
+            var rb = go.AddComponent<Rigidbody>();
+            rb.isKinematic = true;
+            rb.useGravity = false;
+
+            var col = go.AddComponent<CapsuleCollider>();
+            col.center = colCenter;
+            col.radius = colRadius;
+            col.height = colHeight;
+
+            var fbx = AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath);
+            if (fbx != null)
+            {
+                var model = (GameObject)PrefabUtility.InstantiatePrefab(fbx, go.transform);
+                model.name = "Model";
+                model.transform.localPosition = Vector3.zero;
+                model.transform.localRotation = Quaternion.identity;
+                model.transform.localScale = modelScale;
+
+                var anim = model.GetComponent<Animator>();
+                if (anim == null) anim = model.AddComponent<Animator>();
+                anim.avatar = AssetDatabase.LoadAssetAtPath<Avatar>(fbxPath);
+                anim.runtimeAnimatorController = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(ctrlPath);
+                anim.applyRootMotion = false;
+            }
+
+            go.AddComponent<MicroArena.Gameplay.Visuals.EnemyAnimator>();
             go.AddComponent<T>().Configure(config, null, queryConfig); // Kaelen is injected by WaveDirector at spawn
             return go;
         }
 
         // Story 006: same body rules as the enemies; stats come from the shared BossConfig, the floor telegraphs from their material.
-        private static GameObject BuildBoss<T>(string name, PrimitiveType shape, Vector3 scale, Material material,
+        private static GameObject BuildBoss<T>(string name, string fbxPath, string ctrlPath, Vector3 modelScale, Vector3 colCenter, float colRadius, float colHeight,
             BossConfig bossConfig, Material telegraphMaterial, CombatQueryConfig queryConfig) where T : BossBase
         {
-            GameObject go = BuildBody(name, shape, scale, material);
+            var go = new GameObject(name);
+            var rb = go.AddComponent<Rigidbody>();
+            rb.isKinematic = true;
+            rb.useGravity = false;
+
+            var col = go.AddComponent<CapsuleCollider>();
+            col.center = colCenter;
+            col.radius = colRadius;
+            col.height = colHeight;
+
+            var fbx = AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath);
+            if (fbx != null)
+            {
+                var model = (GameObject)PrefabUtility.InstantiatePrefab(fbx, go.transform);
+                model.name = "Model";
+                model.transform.localPosition = Vector3.zero;
+                model.transform.localRotation = Quaternion.identity;
+                model.transform.localScale = modelScale;
+
+                var anim = model.GetComponent<Animator>();
+                if (anim == null) anim = model.AddComponent<Animator>();
+                anim.avatar = AssetDatabase.LoadAssetAtPath<Avatar>(fbxPath);
+                anim.runtimeAnimatorController = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>(ctrlPath);
+                anim.applyRootMotion = false;
+            }
+
+            go.AddComponent<MicroArena.Gameplay.Visuals.EnemyAnimator>();
             var boss = go.AddComponent<T>();
             boss.ConfigureBoss(bossConfig, null, queryConfig); // Kaelen is injected by WaveDirector at spawn
             boss.SetTelegraphMaterial(telegraphMaterial);
             return go;
         }
 
-        private static GameObject BuildBody(string name, PrimitiveType shape, Vector3 scale, Material material)
-        {
-            GameObject go = GameObject.CreatePrimitive(shape);
-            go.name = name;
-            float restHeight = shape == PrimitiveType.Capsule ? scale.y : scale.y * 0.5f; // capsule is 2 units tall
-            go.transform.position = new Vector3(0f, restHeight, 0f);
-            go.transform.localScale = scale;
-            go.GetComponent<Renderer>().sharedMaterial = material;
-            return go;
-        }
-
-        private static GameObject BuildKaelen(Material body, Material facing, PlayerConfig config, CombatQueryConfig queryConfig,
+        private static GameObject BuildKaelen(PlayerConfig config, CombatQueryConfig queryConfig,
             InputActionAsset actions)
         {
-            GameObject go = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-            go.name = "Kaelen";
-            go.transform.position = new Vector3(0f, 1f, 0f);
-            go.GetComponent<Renderer>().sharedMaterial = body;
+            var go = new GameObject("Kaelen");
+            var col = go.AddComponent<CapsuleCollider>();
+            col.center = new Vector3(0f, 0.9f, 0f);
+            col.height = 1.8f;
+            col.radius = 0.4f;
 
-            GameObject nose = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            nose.name = "FacingMarker";
-            nose.transform.SetParent(go.transform, false);
-            nose.transform.localPosition = new Vector3(0f, 0.3f, 0.6f);
-            nose.transform.localScale = new Vector3(0.3f, 0.3f, 0.5f);
-            Object.DestroyImmediate(nose.GetComponent<Collider>());
-            nose.GetComponent<Renderer>().sharedMaterial = facing;
+            var fbx = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Models/Player/Player.fbx");
+            if (fbx != null)
+            {
+                var model = (GameObject)PrefabUtility.InstantiatePrefab(fbx, go.transform);
+                model.name = "Model";
+                model.transform.localPosition = Vector3.zero;
+                model.transform.localRotation = Quaternion.identity;
+                model.transform.localScale = Vector3.one;
+
+                var anim = model.GetComponent<Animator>();
+                if (anim == null) anim = model.AddComponent<Animator>();
+                anim.avatar = AssetDatabase.LoadAssetAtPath<Avatar>("Assets/Models/Player/Player.fbx");
+                anim.runtimeAnimatorController = AssetDatabase.LoadAssetAtPath<RuntimeAnimatorController>("Assets/Animations/Player.controller");
+                anim.applyRootMotion = false;
+            }
 
             var health = go.AddComponent<Health>();
             var dash = go.AddComponent<Dash>();
             var attack = go.AddComponent<AutoAttack>();
             var controller = go.AddComponent<PlayerController>();
             var hitStop = go.AddComponent<HitStop>();
+            go.AddComponent<MicroArena.Gameplay.Visuals.PlayerAnimator>();
 
             LayerMask everything = ~0;
             health.Configure(config, everything, queryConfig);
@@ -664,6 +717,8 @@ namespace MicroArena.Gameplay.Editor
             uiObject.AddComponent<HudController>().Configure(ui.Feel, director, health, kaelenObject.GetComponent<Dash>(), soulBurst,
                 ui.Font, ui.BoldFont);
             uiObject.AddComponent<EndScreens>().Configure(ui.Feel, runState, director, ui.Font, ui.BoldFont);
+
+            ArenaEnvironmentBuilder.ApplyToActiveScene(size, height, thickness);
         }
 
         // URP Lit alpha blending (the other materials are opaque). Story 007: the blend factors, keywords and passes are

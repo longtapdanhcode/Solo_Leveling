@@ -25,6 +25,8 @@ namespace MicroArena.Gameplay.Enemies
 
         /// <summary>Raised when the fuse ends and the husk explodes (not when it is killed): (position). Story 007 screen shake.</summary>
         public event Action<Vector3> OnExploded;
+        /// <summary>Raised when the husk stops and begins fusing.</summary>
+        public event Action OnFuseStarted;
 
         /// <inheritdoc />
         protected override void Awake()
@@ -41,6 +43,7 @@ namespace MicroArena.Gameplay.Enemies
                 if (DistanceToTarget <= Config.FuseTriggerDistance)
                 {
                     _fusing = true;
+                    OnFuseStarted?.Invoke();
                 }
                 else
                 {
