@@ -12,6 +12,7 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
+using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 namespace MicroArena.UI
@@ -51,6 +52,7 @@ namespace MicroArena.UI
         [SerializeField] private string _defeatTitle = "THẤT BẠI";
         [SerializeField] private string _defeatMessage = "Kaelen đã ngã xuống — không còn lượt hồi sinh.";
         [SerializeField] private string _replayLabel = "CHƠI LẠI";
+        [SerializeField] private string _menuLabel = "VỀ MENU CHÍNH";
         [SerializeField] private string _replayHint = "Enter / R hoặc bấm nút";
 
         [Header("Colours")]
@@ -89,6 +91,10 @@ namespace MicroArena.UI
             _pending = null;
             ShownPhase = phase;
             bool victory = phase == RunPhase.Victory;
+            if (victory)
+            {
+                GameSettings.RecordVictory();
+            }
             _title.text = victory ? _victoryTitle : _defeatTitle;
             _title.color = victory ? _victoryColor : _defeatColor;
             _message.text = victory ? _victoryMessage : _defeatMessage;
@@ -205,18 +211,38 @@ namespace MicroArena.UI
             _message = UiKit.CreateText("Message", root, string.Empty, _font, 36f, _textColor, TextAlignmentOptions.Center);
             Place(_message.rectTransform, centre, new Vector2(0f, 50f), new Vector2(1400f, 100f));
 
-            RectTransform button = UiKit.Place("ReplayButton", root, centre, new Vector2(0f, -90f), new Vector2(420f, 96f));
+            RectTransform button = UiKit.Place("ReplayButton", root, centre, new Vector2(0f, -86f), new Vector2(420f, 92f));
             Image background = UiKit.AddImage(button, _buttonColor);
             background.raycastTarget = true;
             _replayButton = button.gameObject.AddComponent<Button>();
             _replayButton.targetGraphic = background;
             _replayButton.onClick.AddListener(Replay);
-            TextMeshProUGUI label = UiKit.CreateText("Label", button, _replayLabel, _boldFont, 44f, _textColor, TextAlignmentOptions.Center);
+            TextMeshProUGUI label = UiKit.CreateText("Label", button, _replayLabel, _boldFont, 42f, _textColor, TextAlignmentOptions.Center);
             UiKit.Stretch(label.rectTransform);
 
+            if (Application.CanStreamedLevelBeLoaded("MainMenu"))
+            {
+                RectTransform menuBtnRect = UiKit.Place("MenuButton", root, centre, new Vector2(0f, -184f), new Vector2(420f, 66f));
+                Image menuBg = UiKit.AddImage(menuBtnRect, new Color(0.11f, 0.14f, 0.22f, 0.96f));
+                menuBg.raycastTarget = true;
+                Button menuBtn = menuBtnRect.gameObject.AddComponent<Button>();
+                menuBtn.targetGraphic = menuBg;
+                menuBtn.onClick.AddListener(ReturnToMainMenu);
+                TextMeshProUGUI menuLbl = UiKit.CreateText("Label", menuBtnRect, _menuLabel, _boldFont, 28f, new Color(0.45f, 0.85f, 1f), TextAlignmentOptions.Center);
+                UiKit.Stretch(menuLbl.rectTransform);
+            }
+
             TextMeshProUGUI hint = UiKit.CreateText("Hint", root, _replayHint, _font, 26f, new Color(_textColor.r, _textColor.g, _textColor.b, 0.7f), TextAlignmentOptions.Center);
-            Place(hint.rectTransform, centre, new Vector2(0f, -180f), new Vector2(1000f, 40f));
+            Place(hint.rectTransform, centre, new Vector2(0f, -252f), new Vector2(1000f, 40f));
             _root.SetActive(false);
+        }
+
+        private void ReturnToMainMenu()
+        {
+            if (!IsShown || !_acceptInput) return;
+            Hide();
+            GamePause.Reset();
+            SceneManager.LoadScene("MainMenu");
         }
 
         private static void Place(RectTransform rect, Vector2 anchor, Vector2 position, Vector2 size)
