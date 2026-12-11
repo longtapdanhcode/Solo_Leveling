@@ -43,9 +43,12 @@ namespace MicroArena.Gameplay.Enemies
         private float _slideRemaining;
         private Vector3 _slideVelocity;
         private IEnemyTargetOverride _targetOverride;
+        private static readonly System.Collections.Generic.List<EnemyBase> ActiveBodies = new System.Collections.Generic.List<EnemyBase>();
 
         /// <summary>Raised once when the enemy dies, just before its object is destroyed.</summary>
         public event Action<EnemyDied> OnDied;
+        /// <summary>Raised whenever this enemy takes damage and survives.</summary>
+        public event Action OnHit;
         /// <summary>Raised whenever a damage packet lands: (current HP, never below 0; max HP). Story 007 boss bar.</summary>
         public event Action<float, float> OnHealthChanged;
 
@@ -109,6 +112,7 @@ namespace MicroArena.Gameplay.Enemies
         /// <summary>Initialises HP, the kinematic body and caches the renderer. Overrides must call the base.</summary>
         protected virtual void Awake()
         {
+            ActiveBodies.Add(this);
             if (_queryConfig == null)
             {
                 _queryConfig = ScriptableObject.CreateInstance<CombatQueryConfig>();
@@ -116,19 +120,39 @@ namespace MicroArena.Gameplay.Enemies
             Rigidbody body = GetComponent<Rigidbody>();
             body.isKinematic = true;
             body.useGravity = false;
-            _renderer = GetComponent<Renderer>();
-            SharedMaterial = _renderer.sharedMaterial;
-            BaseColor = SharedMaterial.color;
+            _renderer = GetComponentInChildren<Renderer>();
+            if (_renderer != null)
+            {
+                SharedMaterial = _renderer.sharedMaterial;
+                BaseColor = SharedMaterial != null ? SharedMaterial.color : Color.white;
+            }
             _health = StartingHealth;
             IsAlive = true;
+            if (GetComponent<EnemyHealthBar>() == null)
+            {
+                gameObject.AddComponent<EnemyHealthBar>();
+            }
         }
 
         /// <summary>Destroys the tint copy, if any. Overrides must call the base.</summary>
         protected virtual void OnDestroy()
         {
+            ActiveBodies.Remove(this);
             if (_tintMaterial != null)
             {
                 Destroy(_tintMaterial);
+            }
+        }
+
+        /// <summary>Clears any lingering dying enemy corpses on run reset.</summary>
+        public static void ClearAllDying()
+        {
+            for (int i = ActiveBodies.Count - 1; i >= 0; i--)
+            {
+                if (ActiveBodies[i] != null && !ActiveBodies[i].IsAlive)
+                {
+                    Destroy(ActiveBodies[i].gameObject);
+                }
             }
         }
 
@@ -154,6 +178,10 @@ namespace MicroArena.Gameplay.Enemies
             if (_health <= 0f)
             {
                 Die();
+            }
+            else
+            {
+                OnHit?.Invoke();
             }
             return true;
         }
@@ -198,13 +226,29 @@ namespace MicroArena.Gameplay.Enemies
             _tintMaterial.color = color;
         }
 
-        /// <summary>Raises <see cref="OnDied"/> and destroys the object. Safe to call once only.</summary>
+        /// <summary>Raises <see cref="OnDied"/> and destroys the object after death animation. Safe to call once only.</summary>
         protected void Die()
         {
             IsAlive = false;
             OnDying();
             OnDied?.Invoke(new EnemyDied { Kind = Kind, Position = transform.position });
-            Destroy(gameObject);
+
+            Collider[] colliders = GetComponentsInChildren<Collider>();
+            for (int i = 0; i < colliders.Length; i++)
+            {
+                colliders[i].enabled = false;
+            }
+
+            var animator = GetComponentInChildren<Animator>();
+            if (animator != null)
+            {
+                animator.SetTrigger("Die");
+                Destroy(gameObject, 2.5f);
+            }
+            else
+            {
+                Destroy(gameObject);
+            }
         }
 
         private void Update()

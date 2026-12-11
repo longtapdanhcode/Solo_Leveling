@@ -35,6 +35,8 @@ namespace MicroArena.Gameplay.Player
         private ModifierStack _modifiers;
         private readonly List<IDamageable> _struck = new List<IDamageable>();
 
+        /// <summary>Raised when a combo swing begins: (zero-based step index).</summary>
+        public event Action<int> OnSwingStarted;
         /// <summary>Raised for every target damaged by a swing: (target, damage packet).</summary>
         public event Action<IDamageable, DamageInfo> OnHitLanded;
         /// <summary>Raised after every swing's damage: (zero-based step, targets the swing damaged). The list is reused; read it during the call.</summary>
@@ -83,6 +85,10 @@ namespace MicroArena.Gameplay.Player
 
         private void Awake()
         {
+            if (_config == null) _config = ScriptableObject.CreateInstance<PlayerConfig>();
+            if (_player == null) _player = GetComponent<PlayerController>();
+            if (_health == null) _health = GetComponent<Health>();
+            if (_hitStop == null) _hitStop = GetComponent<HitStop>();
             _combo = new ComboStateMachine(_config);
             if (_queryConfig == null)
             {
@@ -90,14 +96,15 @@ namespace MicroArena.Gameplay.Player
             }
             _query = new DamageableQuery(_queryConfig.MaxQueryColliders);
             _combo.OnSwingHit += ApplySwing;
+            _combo.OnSwingStarted += step => OnSwingStarted?.Invoke(step);
         }
 
         private void Update()
         {
-            if (!_health.IsAlive)
+            if (_health != null && !_health.IsAlive)
             {
                 _combo.Reset();
-                _player.ClearAimOverride();
+                _player?.ClearAimOverride();
                 return;
             }
 
@@ -118,18 +125,18 @@ namespace MicroArena.Gameplay.Player
             }
             else
             {
-                _aimDirection = _player.FacingDirection;
+                _aimDirection = _player != null ? _player.FacingDirection : transform.forward;
             }
 
             _combo.Tick(Time.deltaTime, target != null);
 
-            if (_combo.State == ComboState.Swinging)
+            if (_combo.State == ComboState.Swinging && (_player == null || !_player.IsMovementLocked))
             {
-                _player.SetAimOverride(_aimDirection);
+                _player?.SetAimOverride(_aimDirection);
             }
             else
             {
-                _player.ClearAimOverride();
+                _player?.ClearAimOverride();
             }
         }
 

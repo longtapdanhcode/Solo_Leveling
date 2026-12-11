@@ -56,7 +56,7 @@ namespace MicroArena.Gameplay.Feel
 
         private void Update()
         {
-            if (GamePause.IsPaused)
+            if (GamePause.IsPaused || !GameSettings.ScreenShakeEnabled)
             {
                 StopShake();
                 return;
@@ -67,7 +67,7 @@ namespace MicroArena.Gameplay.Feel
 
         private void HandleSwingResolved(int step, IReadOnlyList<IDamageable> struck)
         {
-            if (step + 1 == _config.ComboShakeStep && struck.Count > 0 && !GamePause.IsPaused)
+            if (step + 1 == _config.ComboShakeStep && struck.Count > 0 && !GamePause.IsPaused && GameSettings.ScreenShakeEnabled)
             {
                 _model.Trigger(_config.ComboShakeAmplitude, _config.ComboShakeDuration);
             }
@@ -75,7 +75,7 @@ namespace MicroArena.Gameplay.Feel
 
         private void HandleEnemyExploded(Vector3 position)
         {
-            if (!GamePause.IsPaused)
+            if (!GamePause.IsPaused && GameSettings.ScreenShakeEnabled)
             {
                 _model.Trigger(_config.ExplosionShakeAmplitude, _config.ExplosionShakeDuration);
             }

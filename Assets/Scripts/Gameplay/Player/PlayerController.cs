@@ -13,6 +13,7 @@ namespace MicroArena.Gameplay.Player
     /// <see cref="AutoAttack"/> overrides the visual facing toward its target; afterwards facing returns to the
     /// WASD facing. Also the root of the "new run" reset.
     /// </summary>
+    [DefaultExecutionOrder(-10)]
     public sealed class PlayerController : MonoBehaviour
     {
         private const string ActionMapName = "Player";
@@ -35,6 +36,18 @@ namespace MicroArena.Gameplay.Player
         public Vector3 FacingDirection => _facing;
         /// <summary>Current WASD direction (zero when no key is held), normalized to at most length 1.</summary>
         public Vector3 MoveDirection { get; private set; }
+        /// <summary>True while movement is locked (e.g. while dashing).</summary>
+        public bool IsMovementLocked => _movementLocked;
+
+        /// <summary>Updates the facing direction (used when a dash aligns Kaelen's facing).</summary>
+        public void SetFacing(Vector3 direction)
+        {
+            direction.y = 0f;
+            if (direction.sqrMagnitude > 0.001f)
+            {
+                _facing = direction.normalized;
+            }
+        }
 
         /// <summary>Injects dependencies when building the object at runtime. Call before the object is activated.</summary>
         public void Configure(PlayerConfig config, InputActionAsset actions, Health health, Dash dash, AutoAttack autoAttack)
@@ -81,46 +94,92 @@ namespace MicroArena.Gameplay.Player
             _health.ResetForNewRun();
             _dash.ResetForNewRun();
             _autoAttack.ResetForNewRun();
+            GetComponent<MicroArena.Gameplay.Visuals.PlayerAnimator>()?.ResetForNewRun();
         }
 
         private void Awake()
         {
-            _move = _actions.FindActionMap(ActionMapName, true).FindAction(MoveActionName, true);
+            if (_config == null)
+            {
+                _config = ScriptableObject.CreateInstance<PlayerConfig>();
+            }
+            if (_health == null)
+            {
+                _health = GetComponent<Health>();
+            }
+            if (_dash == null)
+            {
+                _dash = GetComponent<Dash>();
+            }
+            if (_autoAttack == null)
+            {
+                _autoAttack = GetComponent<AutoAttack>();
+            }
+            if (_actions == null)
+            {
+                _actions = InputSystem.actions;
+            }
+            if (_actions != null)
+            {
+                var map = _actions.FindActionMap(ActionMapName, false);
+                if (map != null)
+                {
+                    _move = map.FindAction(MoveActionName, false);
+                }
+            }
         }
 
         private void OnEnable()
         {
-            _move.Enable();
+            _move?.Enable();
         }
 
         private void OnDisable()
         {
-            _move.Disable();
+            _move?.Disable();
+        }
+
+        /// <summary>Reads the latest movement input (InputSystem action with keyboard fallback) and updates <see cref="MoveDirection"/>.</summary>
+        public Vector3 RefreshMoveDirection()
+        {
+            if (GamePause.IsPaused || (_health != null && !_health.IsAlive))
+            {
+                MoveDirection = Vector3.zero;
+                return MoveDirection;
+            }
+
+            Vector2 input = Vector2.zero;
+            if (_move != null && _move.enabled)
+            {
+                try { input = Vector2.ClampMagnitude(_move.ReadValue<Vector2>(), 1f); } catch {}
+            }
+            if (input.sqrMagnitude < 0.01f)
+            {
+                input = Vector2.zero;
+            }
+            if (input.sqrMagnitude == 0f && Keyboard.current != null)
+            {
+                float x = 0f;
+                float y = 0f;
+                if (Keyboard.current.wKey.isPressed || Keyboard.current.upArrowKey.isPressed) y += 1f;
+                if (Keyboard.current.sKey.isPressed || Keyboard.current.downArrowKey.isPressed) y -= 1f;
+                if (Keyboard.current.aKey.isPressed || Keyboard.current.leftArrowKey.isPressed) x -= 1f;
+                if (Keyboard.current.dKey.isPressed || Keyboard.current.rightArrowKey.isPressed) x += 1f;
+                input = Vector2.ClampMagnitude(new Vector2(x, y), 1f);
+            }
+            MoveDirection = new Vector3(input.x, 0f, input.y);
+            return MoveDirection;
         }
 
         private void Update()
         {
-            // A pause owner (card pick) is held: WASD must not turn Kaelen at time scale 0. Hit-stop alone does not block this.
-            if (GamePause.IsPaused)
-            {
-                MoveDirection = Vector3.zero;
-                return;
-            }
-            Vector2 input = Vector2.ClampMagnitude(_move.ReadValue<Vector2>(), 1f);
-            MoveDirection = new Vector3(input.x, 0f, input.y);
-
-            if (!_health.IsAlive)
-            {
-                MoveDirection = Vector3.zero;
-                return;
-            }
-
+            RefreshMoveDirection();
             if (MoveDirection.sqrMagnitude > 0f)
             {
-                _facing = MoveDirection.normalized;
                 if (!_movementLocked)
                 {
-                    float speed = _config.MoveSpeed * (_modifiers != null ? _modifiers.MoveSpeedMultiplier : 1f);
+                    _facing = MoveDirection.normalized;
+                    float speed = (_config != null ? _config.MoveSpeed : 7f) * (_modifiers != null ? _modifiers.MoveSpeedMultiplier : 1f);
                     transform.position += MoveDirection * (speed * Time.deltaTime);
                 }
             }
@@ -128,8 +187,13 @@ namespace MicroArena.Gameplay.Player
 
         private void LateUpdate()
         {
+            if (_movementLocked) return;
+
             Vector3 look = _hasAimOverride ? _aimOverride : _facing;
-            transform.rotation = Quaternion.LookRotation(look, Vector3.up);
+            if (look.sqrMagnitude > 0.001f)
+            {
+                transform.rotation = Quaternion.LookRotation(look, Vector3.up);
+            }
         }
     }
 }

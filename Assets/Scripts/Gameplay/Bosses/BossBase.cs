@@ -33,6 +33,10 @@ namespace MicroArena.Gameplay.Bosses
         public BossConfig Settings => _bossConfig;
         /// <summary>Name shown on the HUD boss bar (story 007), from <see cref="BossConfig"/>.</summary>
         public abstract string DisplayName { get; }
+        /// <summary>Raised when the boss places an attack telegraph.</summary>
+        public event Action OnAttackStarted;
+        /// <summary>Raised when the boss places a cast telegraph (pull, burst, meteor).</summary>
+        public event Action OnCastStarted;
         /// <summary>The attack logic (telegraphs, cooldown, phase).</summary>
         public BossBrain Brain => _brain;
         /// <inheritdoc />
@@ -127,6 +131,21 @@ namespace MicroArena.Gameplay.Bosses
         private void AddView(Telegraph telegraph)
         {
             _views.Add(new TelegraphView(telegraph, _bossConfig, _telegraphMaterial));
+            if (telegraph.Shape.IsCircle)
+            {
+                if (this is GargoyleTyrant)
+                {
+                    OnAttackStarted?.Invoke();
+                }
+                else
+                {
+                    OnCastStarted?.Invoke();
+                }
+            }
+            else
+            {
+                OnAttackStarted?.Invoke();
+            }
         }
 
         private void RemoveView(Telegraph telegraph)

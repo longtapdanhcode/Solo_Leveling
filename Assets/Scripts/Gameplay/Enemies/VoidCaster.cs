@@ -22,6 +22,8 @@ namespace MicroArena.Gameplay.Enemies
 
         /// <summary>Raised for every bolt fired, so the wave director can clear live bolts on a run restart.</summary>
         public event Action<Projectile> OnFired;
+        /// <summary>Raised when the void caster fires its attack bolt.</summary>
+        public event Action OnAttackStarted;
 
         /// <inheritdoc />
         protected override void Awake()
@@ -70,6 +72,7 @@ namespace MicroArena.Gameplay.Enemies
             projectile.Launch(
                 Target, DirectionToTarget, Config.ProjectileSpeed, Config.Damage, Config.ProjectileLifetime, Config.ProjectileHitRadius);
             OnFired?.Invoke(projectile);
+            OnAttackStarted?.Invoke();
         }
     }
 }

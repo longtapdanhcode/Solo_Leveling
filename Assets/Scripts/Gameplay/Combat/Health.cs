@@ -34,15 +34,15 @@ namespace MicroArena.Gameplay.Combat
         /// <inheritdoc />
         public Transform Transform => transform;
         /// <inheritdoc />
-        public bool IsAlive => _model.State == HealthState.Alive;
+        public bool IsAlive => _model == null || _model.State == HealthState.Alive;
         /// <summary>Current HP.</summary>
-        public float Current => _model.Current;
+        public float Current => _model != null ? _model.Current : 100f;
         /// <summary>Max HP.</summary>
-        public float Max => _model.Max;
+        public float Max => _model != null ? _model.Max : 100f;
         /// <summary>True while damage is ignored (dash i-frames or revive).</summary>
-        public bool IsInvulnerable => _model.IsInvulnerable;
+        public bool IsInvulnerable => _model != null && _model.IsInvulnerable;
         /// <summary>True while the revive is unused this run.</summary>
-        public bool ReviveAvailable => _model.ReviveAvailable;
+        public bool ReviveAvailable => _model != null && _model.ReviveAvailable;
 
         /// <summary>Injects dependencies when building the object at runtime. Call before the object is activated.</summary>
         public void Configure(PlayerConfig config, LayerMask enemyLayers, CombatQueryConfig queryConfig = null)
@@ -57,6 +57,10 @@ namespace MicroArena.Gameplay.Combat
 
         private void Awake()
         {
+            if (_config == null)
+            {
+                _config = ScriptableObject.CreateInstance<PlayerConfig>();
+            }
             _model = new HealthModel(_config);
             if (_queryConfig == null)
             {
@@ -70,7 +74,7 @@ namespace MicroArena.Gameplay.Combat
 
         private void Update()
         {
-            _model.Tick(Time.deltaTime);
+            _model?.Tick(Time.deltaTime);
         }
 
         /// <inheritdoc />

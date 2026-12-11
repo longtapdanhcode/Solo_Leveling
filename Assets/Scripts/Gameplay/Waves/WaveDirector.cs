@@ -189,6 +189,7 @@ namespace MicroArena.Gameplay.Waves
         {
             _pending = PendingAction.None;
             _waveActive = false;
+            EnemyBase.ClearAllDying();
             DespawnAllEnemies();
             foreach (Projectile projectile in _projectiles)
             {
