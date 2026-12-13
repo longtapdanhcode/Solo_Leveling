@@ -13,14 +13,17 @@ using Random = System.Random;
 namespace MicroArena.Gameplay.Editor
 {
     /// <summary>
-    /// Builds the "Night-City Underground Hunter Arena" visual environment around the 40x40m Arena scene
-    /// without altering player/enemy prefabs, gameplay bounds, or colliders inside the playable pit.
+    /// Dresses the 40x40m Arena scene as the "Night-City Underground Hunter Arena". The geometry is the Blender-made
+    /// <c>Assets/Models/Arena/ArenaMap.fbx</c> (floor, walls, perimeter, plaza, metro, skyline); this builder places it,
+    /// keeps the gameplay Floor/Wall boxes as invisible colliders, and adds the lights, fog and post-processing.
+    /// Player/enemy prefabs and the gameplay bounds are never changed. It runs only when called: from the menu,
+    /// from <see cref="ArenaSceneBuilder"/>, or with <c>-executeMethod</c> (<see cref="BuildFromCommandLine"/>).
     /// </summary>
-    [InitializeOnLoad]
     public static class ArenaEnvironmentBuilder
     {
         private const string TexturesFolder = "Assets/Textures/Arena";
         private const string MaterialsFolder = "Assets/Materials/Arena";
+        private const string ArenaModelPath = "Assets/Models/Arena/ArenaMap.fbx";
         private const string ScenePath = "Assets/Scenes/Arena.unity";
         private const string EnvRootName = "Environment_NightArena";
         private const string LitShaderPath = "Packages/com.unity.render-pipelines.universal/Shaders/Lit.shader";
@@ -33,36 +36,29 @@ namespace MicroArena.Gameplay.Editor
         private static readonly int MetallicId = Shader.PropertyToID("_Metallic");
         private static readonly int SmoothnessId = Shader.PropertyToID("_Smoothness");
 
-        static ArenaEnvironmentBuilder()
-        {
-            EditorApplication.delayCall += AutoBuildIfMissing;
-        }
-
-        private static void AutoBuildIfMissing()
-        {
-            if (EditorApplication.isPlayingOrWillChangePlaymode || Application.isBatchMode) return;
-            Scene active = SceneManager.GetActiveScene();
-            if (active.IsValid() && active.path == ScenePath && GameObject.Find(EnvRootName) == null)
-            {
-                BuildCurrentArenaMap();
-            }
-        }
-
         [MenuItem("Tools/MicroArena/Build Night City Arena Map")]
         public static void BuildMenuCommand()
         {
-            if (!Application.isBatchMode)
+            Scene active = SceneManager.GetActiveScene();
+            if (!active.IsValid() || active.path != ScenePath)
             {
-                Scene active = SceneManager.GetActiveScene();
-                if (!active.IsValid() || active.path != ScenePath)
-                {
-                    if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
-                    EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
-                }
+                if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
+                EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
             }
             BuildCurrentArenaMap();
         }
 
+        /// <summary>
+        /// Entry point for <c>-batchmode -executeMethod</c>: opens the Arena scene, rebuilds the environment and saves
+        /// the scene. Throws (non-zero exit) on failure.
+        /// </summary>
+        public static void BuildFromCommandLine()
+        {
+            EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
+            BuildCurrentArenaMap();
+        }
+
+        /// <summary>Rebuilds the environment in the active scene (expected to be the Arena scene) and saves it.</summary>
         public static void BuildCurrentArenaMap()
         {
             WaveConfig waveConfig = AssetDatabase.LoadAssetAtPath<WaveConfig>("Assets/Data/WaveConfig.asset");
@@ -76,26 +72,39 @@ namespace MicroArena.Gameplay.Editor
             if (active.IsValid())
             {
                 EditorSceneManager.MarkSceneDirty(active);
-                if (!Application.isBatchMode)
+                if (!EditorSceneManager.SaveScene(active))
                 {
-                    EditorSceneManager.SaveScene(active);
+                    throw new InvalidOperationException($"[ArenaEnvironmentBuilder] Could not save {active.path}.");
                 }
             }
             AssetDatabase.SaveAssets();
             Debug.Log("[ArenaEnvironmentBuilder] Built Night-City Underground Hunter Arena map.");
         }
 
+        /// <summary>Creates the arena textures and materials (the FBX's remap targets) without touching any scene.</summary>
         public static void EnsureAssetsReady()
         {
             EnsureFolders();
-            CreateOrLoadPalette();
+            EnsureArenaModelMaterials(CreateOrLoadPalette());
             AssetDatabase.SaveAssets();
         }
 
+        /// <summary>
+        /// Replaces the environment in the active scene: hides the Floor/Wall box renderers (their colliders stay),
+        /// instantiates the arena FBX, adds the floodlight spots and configures atmosphere and post-processing.
+        /// The FBX was modelled for a 40 m arena with 2 m x 1 m walls; other values log a warning.
+        /// </summary>
         public static void ApplyToActiveScene(float arenaSize, float wallHeight, float wallThickness)
         {
             EnsureFolders();
             Palette palette = CreateOrLoadPalette();
+            GameObject model = EnsureArenaModelMaterials(palette);
+
+            if (!Mathf.Approximately(arenaSize, 40f) || !Mathf.Approximately(wallHeight, 2f) || !Mathf.Approximately(wallThickness, 1f))
+            {
+                Debug.LogWarning($"[ArenaEnvironmentBuilder] {ArenaModelPath} is modelled for a 40 m arena with 2 m x 1 m walls, " +
+                                 $"but WaveConfig says {arenaSize} m, {wallHeight} m x {wallThickness} m. Re-export the model from Blender.");
+            }
 
             // Clear any previous environment group
             GameObject existingEnv = GameObject.Find(EnvRootName);
@@ -107,151 +116,104 @@ namespace MicroArena.Gameplay.Editor
             var envRoot = new GameObject(EnvRootName);
             float half = arenaSize * 0.5f;
 
-            // 1. Upgrade existing Floor & 4 Walls visually while preserving their exact colliders/positions
-            StyleCoreFloorAndWalls(arenaSize, half, wallHeight, wallThickness, palette);
+            // 1. Gameplay Floor & 4 Walls become invisible colliders at their exact positions/sizes
+            HideCoreFloorAndWalls(arenaSize, half, wallHeight, wallThickness);
 
-            // 2. Build Perimeter Architecture (pillars, neon rim rails, monster gates, corner floodlights)
-            Transform perimeterGroup = CreateGroup("PerimeterArchitecture", envRoot.transform);
-            BuildPerimeterDetails(half, wallHeight, wallThickness, perimeterGroup, palette);
+            // 2. The Blender-made arena (floor, walls, perimeter, plaza, metro, skyline), no colliders
+            var arena = (GameObject)PrefabUtility.InstantiatePrefab(model, envRoot.transform);
+            arena.name = "ArenaMap";
+            arena.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+            arena.transform.localScale = Vector3.one;
 
-            // 3. Build Sunken Upper Plaza, Sidewalk, Streetlights, Neon Signs & Elevated Metro Viaduct
-            Transform streetGroup = CreateGroup("UndergroundPlazaAndMetro", envRoot.transform);
-            BuildPlazaAndMetro(half, wallHeight, streetGroup, palette);
+            // 3. Spot lights in the four floodlight towers modelled in the FBX
+            Transform lightsGroup = CreateGroup("FloodlightSpots", envRoot.transform);
+            BuildFloodlightSpots(half, lightsGroup);
 
-            // 4. Build Surrounding Night City Skyline (North, East, West + distant corners; South kept clear for camera)
-            Transform skylineGroup = CreateGroup("NightCitySkyline", envRoot.transform);
-            BuildCitySkyline(half, skylineGroup, palette);
-
-            // 5. Configure Night Atmosphere, Lighting, Fog, Camera Clear & URP Post-Processing Volume
+            // 4. Configure Night Atmosphere, Lighting, Fog, Camera Clear & URP Post-Processing Volume
             ConfigureAtmosphereAndLighting(envRoot.transform, half);
         }
 
         #region Core Floor & Walls
 
-        private static void StyleCoreFloorAndWalls(float size, float half, float height, float thickness, Palette p)
+        private static void HideCoreFloorAndWalls(float size, float half, float height, float thickness)
         {
-            GameObject floor = GameObject.Find("Floor");
-            if (floor != null)
-            {
-                floor.transform.position = new Vector3(0f, -0.1f, 0f);
-                floor.transform.localScale = new Vector3(size, 0.2f, size);
-                var r = floor.GetComponent<Renderer>();
-                if (r != null) r.sharedMaterial = p.ArenaFloor;
-            }
-
-            ApplyWallMaterial("Wall North", new Vector3(0f, height * 0.5f, half), new Vector3(size + thickness, height, thickness), p.ConcreteWall);
-            ApplyWallMaterial("Wall South", new Vector3(0f, height * 0.5f, -half), new Vector3(size + thickness, height, thickness), p.ConcreteWall);
-            ApplyWallMaterial("Wall East", new Vector3(half, height * 0.5f, 0f), new Vector3(thickness, height, size + thickness), p.ConcreteWall);
-            ApplyWallMaterial("Wall West", new Vector3(-half, height * 0.5f, 0f), new Vector3(thickness, height, size + thickness), p.ConcreteWall);
+            HideBox("Floor", new Vector3(0f, -0.1f, 0f), new Vector3(size, 0.2f, size));
+            HideBox("Wall North", new Vector3(0f, height * 0.5f, half), new Vector3(size + thickness, height, thickness));
+            HideBox("Wall South", new Vector3(0f, height * 0.5f, -half), new Vector3(size + thickness, height, thickness));
+            HideBox("Wall East", new Vector3(half, height * 0.5f, 0f), new Vector3(thickness, height, size + thickness));
+            HideBox("Wall West", new Vector3(-half, height * 0.5f, 0f), new Vector3(thickness, height, size + thickness));
         }
 
-        private static void ApplyWallMaterial(string name, Vector3 pos, Vector3 scale, Material mat)
+        // Keeps the box collider exactly where gameplay expects it; only its renderer is switched off.
+        private static void HideBox(string name, Vector3 pos, Vector3 scale)
         {
-            GameObject wall = GameObject.Find(name);
-            if (wall == null) return;
-            wall.transform.position = pos;
-            wall.transform.localScale = scale;
-            var r = wall.GetComponent<Renderer>();
-            if (r != null) r.sharedMaterial = mat;
+            GameObject box = GameObject.Find(name);
+            if (box == null)
+            {
+                Debug.LogWarning($"[ArenaEnvironmentBuilder] '{name}' not found; its collider is missing from the scene.");
+                return;
+            }
+            box.transform.position = pos;
+            box.transform.localScale = scale;
+            var r = box.GetComponent<Renderer>();
+            if (r != null) r.enabled = false;
         }
 
         #endregion
 
-        #region Perimeter Architecture & Floodlights
+        #region Arena Model & Floodlights
 
-        private static void BuildPerimeterDetails(float half, float wallHeight, float wallThickness, Transform parent, Palette p)
+        // Points the FBX's materials (named after the palette materials in Blender) at Assets/Materials/Arena.
+        // The .meta already holds these remaps; this repairs them if the importer settings were reset.
+        private static GameObject EnsureArenaModelMaterials(Palette palette)
         {
-            float innerEdge = half - wallThickness * 0.5f;
-
-            // Inner glowing neon safety rails along the top & base of the 4 walls
-            float railY = wallHeight - 0.14f;
-            float baseTrimY = 0.08f;
-            float span = half * 2f - 1.2f;
-
-            // Top neon trim (cyan) + low recessed base strip (subtle blue)
-            MakeProp("NeonRail_N", parent, new Vector3(0f, railY, innerEdge - 0.04f), new Vector3(span, 0.09f, 0.09f), p.NeonCyan);
-            MakeProp("NeonRail_S", parent, new Vector3(0f, railY, -innerEdge + 0.04f), new Vector3(span, 0.09f, 0.09f), p.NeonCyan);
-            MakeProp("NeonRail_E", parent, new Vector3(innerEdge - 0.04f, railY, 0f), new Vector3(0.09f, 0.09f, span), p.NeonCyan);
-            MakeProp("NeonRail_W", parent, new Vector3(-innerEdge + 0.04f, railY, 0f), new Vector3(0.09f, 0.09f, span), p.NeonCyan);
-
-            MakeProp("WallCap_N", parent, new Vector3(0f, wallHeight + 0.08f, half), new Vector3(half * 2f + 1.4f, 0.16f, wallThickness + 0.45f), p.DarkSteel);
-            MakeProp("WallCap_S", parent, new Vector3(0f, wallHeight + 0.08f, -half), new Vector3(half * 2f + 1.4f, 0.16f, wallThickness + 0.45f), p.DarkSteel);
-            MakeProp("WallCap_E", parent, new Vector3(half, wallHeight + 0.08f, 0f), new Vector3(wallThickness + 0.45f, 0.16f, half * 2f + 1.4f), p.DarkSteel);
-            MakeProp("WallCap_W", parent, new Vector3(-half, wallHeight + 0.08f, 0f), new Vector3(wallThickness + 0.45f, 0.16f, half * 2f + 1.4f), p.DarkSteel);
-
-            // Base industrial bumper bars along walls
-            MakeProp("BaseTrim_N", parent, new Vector3(0f, baseTrimY, innerEdge - 0.02f), new Vector3(span, 0.16f, 0.14f), p.DarkSteel);
-            MakeProp("BaseTrim_S", parent, new Vector3(0f, baseTrimY, -innerEdge + 0.02f), new Vector3(span, 0.16f, 0.14f), p.DarkSteel);
-            MakeProp("BaseTrim_E", parent, new Vector3(innerEdge - 0.02f, baseTrimY, 0f), new Vector3(0.14f, 0.16f, span), p.DarkSteel);
-            MakeProp("BaseTrim_W", parent, new Vector3(-innerEdge + 0.02f, baseTrimY, 0f), new Vector3(0.14f, 0.16f, span), p.DarkSteel);
-
-            // Heavy steel buttresses spaced along N, E, W walls (skip middle of S wall for clear camera view)
-            float[] offsets = { -16f, -8f, 8f, 16f };
-            foreach (float o in offsets)
+            var importer = AssetImporter.GetAtPath(ArenaModelPath) as ModelImporter;
+            if (importer == null)
             {
-                BuildButtress(parent, new Vector3(o, 0f, half + 0.35f), wallHeight + 0.6f, p, p.NeonCyan);
-                BuildButtress(parent, new Vector3(half + 0.35f, 0f, o), wallHeight + 0.6f, p, p.NeonCyan);
-                BuildButtress(parent, new Vector3(-half - 0.35f, 0f, o), wallHeight + 0.6f, p, p.NeonCyan);
+                throw new InvalidOperationException($"[ArenaEnvironmentBuilder] Missing arena model {ArenaModelPath}. Export it from Blender first.");
             }
-            // Low buttresses on South side corners only
-            BuildButtress(parent, new Vector3(-16f, 0f, -half - 0.35f), wallHeight + 0.2f, p, p.NeonAmber);
-            BuildButtress(parent, new Vector3(16f, 0f, -half - 0.35f), wallHeight + 0.2f, p, p.NeonAmber);
 
-            // Monster Access Tunnel Gates centered on North, East, West walls
-            BuildMonsterGate(parent, new Vector3(0f, 0f, half + 0.45f), 0f, p);
-            BuildMonsterGate(parent, new Vector3(half + 0.45f, 0f, 0f), 90f, p);
-            BuildMonsterGate(parent, new Vector3(-half - 0.45f, 0f, 0f), -90f, p);
-
-            // 4 Corner Stadium / Underground Floodlight Towers (tall on N, low angled on S to protect camera)
-            BuildFloodlightTower(parent, new Vector3(-half - 1.2f, 0f, half + 1.2f), 7.5f, new Vector3(38f, 135f, 0f), true, p);
-            BuildFloodlightTower(parent, new Vector3(half + 1.2f, 0f, half + 1.2f), 7.5f, new Vector3(38f, -135f, 0f), true, p);
-            BuildFloodlightTower(parent, new Vector3(-half - 1.2f, 0f, -half - 1.2f), 3.4f, new Vector3(28f, 45f, 0f), false, p);
-            BuildFloodlightTower(parent, new Vector3(half + 1.2f, 0f, -half - 1.2f), 3.4f, new Vector3(28f, -45f, 0f), false, p);
+            var map = importer.GetExternalObjectMap();
+            bool changed = false;
+            foreach (Material mat in palette.All())
+            {
+                var id = new AssetImporter.SourceAssetIdentifier(typeof(Material), mat.name);
+                if (!map.TryGetValue(id, out Object current) || current != mat)
+                {
+                    importer.AddRemap(id, mat);
+                    changed = true;
+                }
+            }
+            if (importer.addCollider || importer.importLights || importer.importCameras)
+            {
+                importer.addCollider = false; // gameplay collision is the Floor/Wall boxes only
+                importer.importLights = false;
+                importer.importCameras = false;
+                changed = true;
+            }
+            if (changed)
+            {
+                importer.SaveAndReimport();
+            }
+            return AssetDatabase.LoadAssetAtPath<GameObject>(ArenaModelPath);
         }
 
-        private static void BuildButtress(Transform parent, Vector3 basePos, float height, Palette p, Material accent)
+        // Floodlight tower spots; tower bases and lamp head angles match the towers modelled in ArenaMap.fbx
+        // (tall pair behind the North corners, low pair at the South corners to keep the camera clear).
+        private static void BuildFloodlightSpots(float half, Transform parent)
         {
-            MakeProp("Buttress", parent, basePos + Vector3.up * (height * 0.5f), new Vector3(1.1f, height, 1.1f), p.DarkSteel);
-            MakeProp("ButtressCap", parent, basePos + Vector3.up * (height + 0.08f), new Vector3(1.25f, 0.16f, 1.25f), p.ConcreteTrim);
-            MakeProp("ButtressLight", parent, basePos + Vector3.up * (height - 0.18f), new Vector3(1.15f, 0.09f, 1.15f), accent);
+            AddFloodlightSpot(parent, new Vector3(-half - 1.2f, 0f, half + 1.2f), 7.5f, new Vector3(38f, 135f, 0f), true);
+            AddFloodlightSpot(parent, new Vector3(half + 1.2f, 0f, half + 1.2f), 7.5f, new Vector3(38f, -135f, 0f), true);
+            AddFloodlightSpot(parent, new Vector3(-half - 1.2f, 0f, -half - 1.2f), 3.4f, new Vector3(28f, 45f, 0f), false);
+            AddFloodlightSpot(parent, new Vector3(half + 1.2f, 0f, -half - 1.2f), 3.4f, new Vector3(28f, -45f, 0f), false);
         }
 
-        private static void BuildMonsterGate(Transform parent, Vector3 pos, float yAngle, Palette p)
+        private static void AddFloodlightSpot(Transform parent, Vector3 towerBase, float height, Vector3 lampEuler, bool tall)
         {
-            var gate = new GameObject("MonsterGate");
-            gate.transform.SetParent(parent, false);
-            gate.transform.position = pos;
-            gate.transform.rotation = Quaternion.Euler(0f, yAngle, 0f);
-
-            MakeProp("PillarL", gate.transform, new Vector3(-2.6f, 1.9f, 0f), new Vector3(0.9f, 3.8f, 1.3f), p.DarkSteel);
-            MakeProp("PillarR", gate.transform, new Vector3(2.6f, 1.9f, 0f), new Vector3(0.9f, 3.8f, 1.3f), p.DarkSteel);
-            MakeProp("Lintel", gate.transform, new Vector3(0f, 3.9f, 0f), new Vector3(6.4f, 0.9f, 1.45f), p.DarkSteel);
-            MakeProp("HazardBar", gate.transform, new Vector3(0f, 3.38f, -0.58f), new Vector3(4.6f, 0.22f, 0.22f), p.NeonAmber);
-            MakeProp("GateRecessFrame", gate.transform, new Vector3(0f, 1.65f, -0.96f), new Vector3(4.5f, 3.3f, 0.08f), p.DarkSteel);
-            MakeProp("GatePortalGlow", gate.transform, new Vector3(0f, 1.60f, -1.01f), new Vector3(4.1f, 3.05f, 0.05f), p.NeonMagenta);
-            MakeProp("GateFrameNeon", gate.transform, new Vector3(0f, 4.42f, -0.55f), new Vector3(5.8f, 0.12f, 0.14f), p.NeonCyan);
-        }
-
-        private static void BuildFloodlightTower(Transform parent, Vector3 pos, float height, Vector3 lightEuler, bool tall, Palette p)
-        {
-            var tower = new GameObject(tall ? "FloodTower_Tall" : "FloodTower_Low");
-            tower.transform.SetParent(parent, false);
-            tower.transform.position = pos;
-
-            MakeProp("Base", tower.transform, Vector3.up * 0.6f, new Vector3(1.8f, 1.2f, 1.8f), p.DarkSteel);
-            MakeProp("Mast", tower.transform, Vector3.up * (height * 0.5f), new Vector3(0.55f, height, 0.55f), p.DarkSteel);
-
-            var head = new GameObject("LampHead");
-            head.transform.SetParent(tower.transform, false);
-            head.transform.localPosition = Vector3.up * height;
-            head.transform.rotation = Quaternion.Euler(lightEuler);
-
-            MakeProp("Housing", head.transform, Vector3.zero, new Vector3(1.8f, 0.55f, 0.6f), p.DarkSteel);
-            MakeProp("Emitter", head.transform, new Vector3(0f, 0f, 0.31f), new Vector3(1.55f, 0.36f, 0.06f), p.NeonWhiteCyan);
-
-            var spotGo = new GameObject("ArenaSpotLight");
-            spotGo.transform.SetParent(head.transform, false);
-            spotGo.transform.localPosition = new Vector3(0f, 0f, 0.4f);
+            Quaternion lampRotation = Quaternion.Euler(lampEuler);
+            var spotGo = new GameObject(tall ? "ArenaSpotLight_Tall" : "ArenaSpotLight_Low");
+            spotGo.transform.SetParent(parent, false);
+            spotGo.transform.SetPositionAndRotation(towerBase + Vector3.up * height + lampRotation * new Vector3(0f, 0f, 0.4f), lampRotation);
             var spot = spotGo.AddComponent<Light>();
             spot.type = LightType.Spot;
             spot.color = tall ? new Color(0.55f, 0.85f, 1f) : new Color(0.75f, 0.88f, 1f);
@@ -260,166 +222,6 @@ namespace MicroArena.Gameplay.Editor
             spot.spotAngle = 72f;
             spot.innerSpotAngle = 35f;
             spot.shadows = LightShadows.None;
-        }
-
-        #endregion
-
-        #region Sunken City Plaza, Neon Billboards & Metro Overpass
-
-        private static void BuildPlazaAndMetro(float half, float wallHeight, Transform parent, Palette p)
-        {
-            float deckY = wallHeight - 0.1f;
-
-            // Upper street / plaza decks bordering N, E, W (sunken pit wall edge at +-20.5)
-            MakeProp("PlazaDeck_North", parent, new Vector3(0f, deckY - 0.5f, half + 11.5f), new Vector3(84f, 1.0f, 22f), p.Asphalt);
-            MakeProp("PlazaDeck_East", parent, new Vector3(half + 11.5f, deckY - 0.5f, 0f), new Vector3(22f, 1.0f, 42f), p.Asphalt);
-            MakeProp("PlazaDeck_West", parent, new Vector3(-half - 11.5f, deckY - 0.5f, 0f), new Vector3(22f, 1.0f, 42f), p.Asphalt);
-
-            // Sidewalk curbs + glowing neon handrail overlook on N, E, W
-            MakeProp("Curb_North", parent, new Vector3(0f, deckY + 0.08f, half + 1.5f), new Vector3(44f, 0.16f, 2.0f), p.ConcreteTrim);
-            MakeProp("Curb_East", parent, new Vector3(half + 1.5f, deckY + 0.08f, 0f), new Vector3(2.0f, 0.16f, 44f), p.ConcreteTrim);
-            MakeProp("Curb_West", parent, new Vector3(-half - 1.5f, deckY + 0.08f, 0f), new Vector3(2.0f, 0.16f, 44f), p.ConcreteTrim);
-
-            // Glowing road lane markings along North street (z = half + 6.5)
-            for (float x = -32f; x <= 32f; x += 6f)
-            {
-                MakeProp("RoadDash", parent, new Vector3(x, deckY + 0.02f, half + 6.5f), new Vector3(2.6f, 0.03f, 0.22f), p.NeonAmber);
-            }
-
-            // Streetlights along the North & Sidewalk plazas
-            float[] lampCoords = { -16f, -6f, 6f, 16f };
-            foreach (float x in lampCoords)
-            {
-                BuildStreetLamp(parent, new Vector3(x, deckY, half + 2.1f), 0f, p);
-            }
-            foreach (float z in new[] { -10f, 10f })
-            {
-                BuildStreetLamp(parent, new Vector3(half + 2.1f, deckY, z), 90f, p);
-                BuildStreetLamp(parent, new Vector3(-half - 2.1f, deckY, z), -90f, p);
-            }
-
-            // Neon Cyber Signs overlooking the arena on the North / East / West sides
-            BuildNeonBillboard(parent, new Vector3(-11f, deckY + 2.4f, half + 1.8f), 8f, p.NeonSignHunter, p.NeonCyan, p);
-            BuildNeonBillboard(parent, new Vector3(11f, deckY + 2.4f, half + 1.8f), -8f, p.NeonSignHunter, p.NeonMagenta, p);
-            BuildNeonBillboard(parent, new Vector3(-half - 1.8f, deckY + 2.4f, 8f), -75f, p.NeonSignHunter, p.NeonCyan, p);
-            BuildNeonBillboard(parent, new Vector3(half + 1.8f, deckY + 2.4f, 8f), 75f, p.NeonSignHunter, p.NeonMagenta, p);
-
-            // Elevated Cyber-Metro Viaduct spanning East-West behind the North wall (z = half + 13.5, y = 7.2)
-            float viaductZ = half + 13.5f;
-            float viaductY = 7.4f;
-            MakeProp("MetroDeck", parent, new Vector3(0f, viaductY, viaductZ), new Vector3(110f, 1.1f, 4.4f), p.ConcreteTrim);
-            MakeProp("MetroNeonStrip", parent, new Vector3(0f, viaductY - 0.3f, viaductZ - 2.22f), new Vector3(110f, 0.22f, 0.08f), p.NeonCyan);
-            MakeProp("MetroRailWall", parent, new Vector3(0f, viaductY + 0.85f, viaductZ - 2.0f), new Vector3(110f, 0.7f, 0.35f), p.DarkSteel);
-
-            // Sleek parked Monorail / Cyber Train Silhouette on the viaduct
-            MakeProp("MetroTrainBody", parent, new Vector3(-6f, viaductY + 1.9f, viaductZ), new Vector3(26f, 2.2f, 2.6f), p.DarkSteel);
-            MakeProp("MetroTrainWindows", parent, new Vector3(-6f, viaductY + 2.05f, viaductZ - 1.32f), new Vector3(23f, 0.75f, 0.05f), p.NeonWhiteCyan);
-            MakeProp("MetroTrainAccent", parent, new Vector3(-6f, viaductY + 1.35f, viaductZ - 1.32f), new Vector3(25.5f, 0.14f, 0.06f), p.NeonAmber);
-
-            foreach (float px in new[] { -26f, -8f, 10f, 28f })
-            {
-                MakeProp("MetroPier", parent, new Vector3(px, viaductY * 0.5f, viaductZ), new Vector3(1.8f, viaductY, 2.4f), p.ConcreteWall);
-            }
-        }
-
-        private static void BuildStreetLamp(Transform parent, Vector3 pos, float yRot, Palette p)
-        {
-            var lamp = new GameObject("StreetLamp");
-            lamp.transform.SetParent(parent, false);
-            lamp.transform.position = pos;
-            lamp.transform.rotation = Quaternion.Euler(0f, yRot, 0f);
-
-            MakeProp("Pole", lamp.transform, new Vector3(0f, 2.2f, 0f), new Vector3(0.16f, 4.4f, 0.16f), p.DarkSteel);
-            MakeProp("Arm", lamp.transform, new Vector3(0f, 4.35f, -0.55f), new Vector3(0.14f, 0.14f, 1.25f), p.DarkSteel);
-            MakeProp("Bulb", lamp.transform, new Vector3(0f, 4.24f, -0.95f), new Vector3(0.45f, 0.08f, 0.28f), p.NeonWhiteCyan);
-        }
-
-        private static void BuildNeonBillboard(Transform parent, Vector3 pos, float yRot, Material signMat, Material trimMat, Palette p)
-        {
-            var board = new GameObject("NeonBillboard");
-            board.transform.SetParent(parent, false);
-            board.transform.position = pos;
-            board.transform.rotation = Quaternion.Euler(0f, yRot, 0f);
-
-            MakeProp("LegL", board.transform, new Vector3(-2.1f, -1.6f, 0f), new Vector3(0.22f, 2.6f, 0.22f), p.DarkSteel);
-            MakeProp("LegR", board.transform, new Vector3(2.1f, -1.6f, 0f), new Vector3(0.22f, 2.6f, 0.22f), p.DarkSteel);
-            MakeProp("Frame", board.transform, Vector3.zero, new Vector3(5.6f, 2.6f, 0.28f), p.DarkSteel);
-            MakeProp("Face", board.transform, new Vector3(0f, 0f, -0.16f), new Vector3(5.2f, 2.2f, 0.04f), signMat);
-            MakeProp("TrimTop", board.transform, new Vector3(0f, 1.32f, -0.1f), new Vector3(5.7f, 0.09f, 0.18f), trimMat);
-            MakeProp("TrimBot", board.transform, new Vector3(0f, -1.32f, -0.1f), new Vector3(5.7f, 0.09f, 0.18f), trimMat);
-        }
-
-        #endregion
-
-        #region Night City Skyline
-
-        private static void BuildCitySkyline(float half, Transform parent, Palette p)
-        {
-            var rng = new Random(202611);
-            Material[] buildingMats = { p.SkyscraperCyan, p.SkyscraperAmber, p.SkyscraperViolet };
-            Material[] crownMats = { p.NeonCyan, p.NeonAmber, p.NeonMagenta };
-
-            // North backdrop skyline (visible across the upper background of the camera view!)
-            for (float x = -58f; x <= 58f; x += 11.5f)
-            {
-                float z = half + 25f + (float)rng.NextDouble() * 14f;
-                float h = 24f + (float)rng.NextDouble() * 38f;
-                float w = 8f + (float)rng.NextDouble() * 4.5f;
-                float d = 8f + (float)rng.NextDouble() * 4.5f;
-                int idx = rng.Next(buildingMats.Length);
-                SpawnSkyscraper(parent, new Vector3(x + (float)(rng.NextDouble() - 0.5) * 2.5f, -4f, z), w, h, d, buildingMats[idx], crownMats[idx], p, rng);
-            }
-
-            // Secondary far North layer for deep megacity horizon
-            for (float x = -66f; x <= 66f; x += 13f)
-            {
-                float z = half + 44f + (float)rng.NextDouble() * 16f;
-                float h = 36f + (float)rng.NextDouble() * 42f;
-                float w = 10f + (float)rng.NextDouble() * 5f;
-                float d = 10f + (float)rng.NextDouble() * 5f;
-                int idx = rng.Next(buildingMats.Length);
-                SpawnSkyscraper(parent, new Vector3(x, -4f, z), w, h, d, buildingMats[idx], crownMats[idx], p, rng);
-            }
-
-            // East & West flank skyscrapers
-            for (float z = -12f; z <= half + 22f; z += 12.5f)
-            {
-                int idxE = rng.Next(buildingMats.Length);
-                SpawnSkyscraper(parent, new Vector3(half + 26f + (float)rng.NextDouble() * 10f, -4f, z),
-                    9f + (float)rng.NextDouble() * 4f, 22f + (float)rng.NextDouble() * 32f, 9f + (float)rng.NextDouble() * 4f,
-                    buildingMats[idxE], crownMats[idxE], p, rng);
-
-                int idxW = rng.Next(buildingMats.Length);
-                SpawnSkyscraper(parent, new Vector3(-half - 26f - (float)rng.NextDouble() * 10f, -4f, z),
-                    9f + (float)rng.NextDouble() * 4f, 22f + (float)rng.NextDouble() * 32f, 9f + (float)rng.NextDouble() * 4f,
-                    buildingMats[idxW], crownMats[idxW], p, rng);
-            }
-        }
-
-        private static void SpawnSkyscraper(Transform parent, Vector3 basePos, float w, float h, float d,
-            Material facadeMat, Material crownMat, Palette p, Random rng)
-        {
-            var b = new GameObject("Skyscraper");
-            b.transform.SetParent(parent, false);
-            b.transform.position = basePos;
-
-            // Main tower body
-            MakeProp("Body", b.transform, Vector3.up * (h * 0.5f), new Vector3(w, h, d), facadeMat);
-
-            // Stepped top penthouse & glowing neon crown strip
-            float topW = w * 0.72f;
-            float topD = d * 0.72f;
-            float topH = Mathf.Min(7f, h * 0.18f);
-            MakeProp("Penthouse", b.transform, Vector3.up * (h + topH * 0.5f), new Vector3(topW, topH, topD), p.DarkSteel);
-            MakeProp("CrownNeon", b.transform, Vector3.up * (h + 0.15f), new Vector3(w + 0.25f, 0.35f, d + 0.25f), crownMat);
-
-            // Optional tall communication spire with red aviation beacon on taller buildings
-            if (h > 34f && rng.NextDouble() > 0.35)
-            {
-                float spireH = 6f + (float)rng.NextDouble() * 5f;
-                MakeProp("Spire", b.transform, Vector3.up * (h + topH + spireH * 0.5f), new Vector3(0.25f, spireH, 0.25f), p.DarkSteel);
-                MakeProp("Beacon", b.transform, Vector3.up * (h + topH + spireH + 0.25f), new Vector3(0.55f, 0.55f, 0.55f), p.NeonRedBeacon);
-            }
         }
 
         #endregion
@@ -512,6 +314,12 @@ namespace MicroArena.Gameplay.Editor
             public Material SkyscraperAmber;
             public Material SkyscraperViolet;
             public Material NeonSignHunter;
+
+            public Material[] All() => new[]
+            {
+                ArenaFloor, ConcreteWall, ConcreteTrim, DarkSteel, Asphalt, NeonCyan, NeonWhiteCyan, NeonMagenta,
+                NeonAmber, NeonRedBeacon, SkyscraperCyan, SkyscraperAmber, SkyscraperViolet, NeonSignHunter,
+            };
         }
 
         private static Palette CreateOrLoadPalette()
@@ -857,21 +665,6 @@ namespace MicroArena.Gameplay.Editor
             var go = new GameObject(name);
             go.transform.SetParent(parent, false);
             return go.transform;
-        }
-
-        private static void MakeProp(string name, Transform parent, Vector3 localPos, Vector3 localScale, Material material)
-        {
-            GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            go.name = name;
-            go.transform.SetParent(parent, false);
-            go.transform.localPosition = localPos;
-            go.transform.localScale = localScale;
-            Collider col = go.GetComponent<Collider>();
-            if (col != null)
-            {
-                Object.DestroyImmediate(col); // visual scenery never interferes with combat overlap queries or enemy pathing
-            }
-            go.GetComponent<Renderer>().sharedMaterial = material;
         }
 
         private static float Hash01(int x, int y)
