@@ -603,15 +603,32 @@ namespace MicroArena.Gameplay.Editor
             mat.SetColor(BaseColorId, color);
             mat.SetFloat(MetallicId, metallic);
             mat.SetFloat(SmoothnessId, smoothness);
-            mat.DisableKeyword("_EMISSION");
+            SetEmission(mat, false);
             EditorUtility.SetDirty(mat);
             return mat;
+        }
+
+        // URP Lit re-derives _EMISSION from the GI flags whenever it validates a material (BaseShaderGUI.SetMaterialKeywords:
+        // enabled only if globalIlluminationFlags has AnyEmissive). Setting the keyword alone left EmissiveIsBlack in place,
+        // so every editor load switched the neon off again and rewrote the .mat. Keyword and flag must change together.
+        private static void SetEmission(Material mat, bool enabled)
+        {
+            if (enabled)
+            {
+                mat.EnableKeyword("_EMISSION");
+                mat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
+            }
+            else
+            {
+                mat.DisableKeyword("_EMISSION");
+                mat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.EmissiveIsBlack;
+            }
         }
 
         private static Material MakeEmissiveMat(string name, Shader shader, Color baseColor, Color emissionColor)
         {
             Material mat = MakeMat(name, shader, baseColor, 0.1f, 0.6f);
-            mat.EnableKeyword("_EMISSION");
+            SetEmission(mat, true);
             mat.SetColor(EmissionColorId, emissionColor);
             EditorUtility.SetDirty(mat);
             return mat;
@@ -627,14 +644,14 @@ namespace MicroArena.Gameplay.Editor
 
             if (emissionMap != null)
             {
-                mat.EnableKeyword("_EMISSION");
+                SetEmission(mat, true);
                 mat.SetTexture(EmissionMapId, emissionMap);
                 mat.SetTextureScale(EmissionMapId, t);
                 mat.SetColor(EmissionColorId, emissionColor);
             }
             else
             {
-                mat.DisableKeyword("_EMISSION");
+                SetEmission(mat, false);
             }
             EditorUtility.SetDirty(mat);
             return mat;
