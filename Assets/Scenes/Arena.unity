@@ -28953,6 +28953,7 @@ MonoBehaviour:
   _defeatTitle: "TH\u1EA4T B\u1EA0I"
   _defeatMessage: "Kaelen \u0111\xE3 ng\xE3 xu\u1ED1ng \u2014 kh\xF4ng c\xF2n l\u01B0\u1EE3t h\u1ED3i sinh."
   _replayLabel: "CH\u01A0I L\u1EA0I"
+  _menuLabel: "V\u1EC0 MENU CH\xCDNH"
   _replayHint: "Enter / R ho\u1EB7c b\u1EA5m n\xFAt"
   _dimColor: {r: 0, g: 0, b: 0, a: 0.78}
   _victoryColor: {r: 1, g: 0.82, b: 0.3, a: 1}

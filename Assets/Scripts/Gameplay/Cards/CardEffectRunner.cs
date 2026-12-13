@@ -9,6 +9,7 @@ using MicroArena.Gameplay.Enemies;
 using MicroArena.Gameplay.Player;
 using MicroArena.Gameplay.Waves;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace MicroArena.Gameplay.Cards
 {
@@ -46,8 +47,26 @@ namespace MicroArena.Gameplay.Cards
         private readonly Dictionary<IDamageable, BurnStatus> _burns = new Dictionary<IDamageable, BurnStatus>();
         private readonly List<IDamageable> _burnKeys = new List<IDamageable>();
         private readonly List<PendingMeteor> _meteors = new List<PendingMeteor>();
+        private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+        private static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
+
+        private static Material s_hologramMaterial;
+        private static Material s_hologramRingMaterial;
+
+        private readonly List<Mesh> _decoyMeshes = new List<Mesh>();
+        private Renderer[] _decoyRenderers;
+        private MaterialPropertyBlock _decoyBlock;
         private GameObject _decoy;
         private float _decoyRemaining;
+        private float _decoyDuration;
+        private CardSkillVfx _vfx;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStaticMaterials()
+        {
+            s_hologramMaterial = null;
+            s_hologramRingMaterial = null;
+        }
 
         /// <summary>Injects dependencies when building the scene. Call before the object is activated.</summary>
         public void Configure(CardEffectConfig config, WaveDirector director, AutoAttack autoAttack, Dash dash, Health health,
@@ -69,11 +88,18 @@ namespace MicroArena.Gameplay.Cards
             _stack?.SetRageThreshold(_config.VoidRageThreshold);
         }
 
+        /// <summary>Notifies skill VFX when a card is picked so immediate pickup effects can play.</summary>
+        public void NotifyCardPicked(CardConfig card)
+        {
+            _vfx?.OnCardPicked(card, _stack);
+        }
+
         /// <summary>Clears burns and destroys the decoy and every pending meteor (new run).</summary>
         public void ResetForNewRun()
         {
             _burns.Clear();
             DestroyDecoy();
+            _vfx?.ResetAll();
             foreach (PendingMeteor meteor in _meteors)
             {
                 if (meteor.Marker != null)
@@ -104,20 +130,36 @@ namespace MicroArena.Gameplay.Cards
             }
             _query = new DamageableQuery(_queryConfig.MaxQueryColliders);
             _director.SetEnemyTargetOverride(this);
+            PlayerController pc = _health != null ? _health.GetComponent<PlayerController>() : null;
+            _vfx = new CardSkillVfx(transform, _health, pc);
         }
 
         private void OnEnable()
         {
-            _autoAttack.OnSwingResolved += HandleSwingResolved;
+            if (_autoAttack != null)
+            {
+                _autoAttack.OnSwingStarted += HandleSwingStarted;
+                _autoAttack.OnSwingResolved += HandleSwingResolved;
+            }
             _dash.OnDashStarted += HandleDashStarted;
             _director.OnEnemyKilled += HandleEnemyKilled;
         }
 
         private void OnDisable()
         {
-            _autoAttack.OnSwingResolved -= HandleSwingResolved;
+            if (_autoAttack != null)
+            {
+                _autoAttack.OnSwingStarted -= HandleSwingStarted;
+                _autoAttack.OnSwingResolved -= HandleSwingResolved;
+            }
             _dash.OnDashStarted -= HandleDashStarted;
             _director.OnEnemyKilled -= HandleEnemyKilled;
+        }
+
+        private void OnDestroy()
+        {
+            DestroyDecoy();
+            _vfx?.Dispose();
         }
 
         private void Update()
@@ -127,9 +169,16 @@ namespace MicroArena.Gameplay.Cards
             {
                 return; // paused or hit-stop
             }
+            _vfx?.Tick(deltaTime, _stack);
             TickDecoy(deltaTime);
             TickMeteors(deltaTime);
             TickBurns(deltaTime);
+        }
+
+        private void HandleSwingStarted(int step)
+        {
+            float radius = _stack != null ? _stack.SwingRadius(3f) : 3f;
+            _vfx?.OnSwingStarted(step, _stack, radius);
         }
 
         private void HandleSwingResolved(int step, IReadOnlyList<IDamageable> struck)
@@ -152,6 +201,7 @@ namespace MicroArena.Gameplay.Cards
                         _burns.Add(target, burn);
                     }
                     burn.AddStack(_config.MaxBurnStacks, _config.BurnDuration);
+                    _vfx?.NotifyBurnApplied(target, burn.Stacks);
                 }
             }
             if (_stack.ChainDamage > 0f && step == _config.ChainComboStep - 1)
@@ -184,6 +234,7 @@ namespace MicroArena.Gameplay.Cards
             Physics.SyncTransforms();
             _query.Gather(origin, _config.ChainRange, _enemyLayers, _health.transform, _scratch);
             ChainTargets.Select(source, origin, _scratch, _config.ChainRange, _config.ChainTargets, _chain);
+            _vfx?.SpawnChainLightning(origin, _chain);
             float damage = _stack.ChainDamage;
             foreach (IDamageable target in _chain)
             {
@@ -218,23 +269,81 @@ namespace MicroArena.Gameplay.Cards
             if (_stack != null && _stack.KillHealPercent > 0f)
             {
                 _health.Heal(_stack.KillHeal(_health.Max)); // ignored while Kaelen is dead
+                _vfx?.SpawnBloodKillDrain(died.Position);
             }
         }
 
         private void PlaceDecoy(Vector3 position, float seconds)
         {
-            if (_decoy == null)
+            DestroyDecoy();
+
+            EnsureHologramMaterials();
+            _decoy = new GameObject("DashDecoy");
+            _decoy.transform.position = position;
+            _decoy.transform.rotation = _health != null ? _health.transform.rotation : Quaternion.identity;
+
+            SkinnedMeshRenderer[] skinnedMeshes = _health != null
+                ? _health.GetComponentsInChildren<SkinnedMeshRenderer>(false)
+                : System.Array.Empty<SkinnedMeshRenderer>();
+
+            if (skinnedMeshes.Length > 0 && s_hologramMaterial != null)
             {
-                _decoy = GameObject.CreatePrimitive(PrimitiveType.Capsule);
-                _decoy.name = "DashDecoy";
-                Destroy(_decoy.GetComponent<Collider>()); // never targeted, never damaged
-                if (_config.DecoyMaterial != null)
+                for (int i = 0; i < skinnedMeshes.Length; i++)
                 {
-                    _decoy.GetComponent<Renderer>().sharedMaterial = _config.DecoyMaterial;
+                    SkinnedMeshRenderer smr = skinnedMeshes[i];
+                    if (smr == null || !smr.enabled) continue;
+
+                    var baked = new Mesh { name = $"DecoyPose_{smr.name}" };
+                    smr.BakeMesh(baked, true);
+                    _decoyMeshes.Add(baked);
+
+                    var part = new GameObject(smr.name);
+                    part.transform.SetParent(_decoy.transform, false);
+                    // Preserve exact world position & rotation matching BakeMesh(..., useScale: true)
+                    part.transform.position = smr.transform.position;
+                    part.transform.rotation = smr.transform.rotation;
+                    part.transform.localScale = Vector3.one;
+
+                    part.AddComponent<MeshFilter>().sharedMesh = baked;
+                    var mr = part.AddComponent<MeshRenderer>();
+                    mr.sharedMaterial = s_hologramMaterial;
+                    mr.shadowCastingMode = ShadowCastingMode.Off;
+                    mr.receiveShadows = false;
+                }
+
+                // Subtle ocean-blue hologram base ring on the ground under the clone
+                if (s_hologramRingMaterial != null)
+                {
+                    GameObject ring = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                    ring.name = "HologramRing";
+                    Destroy(ring.GetComponent<Collider>());
+                    ring.transform.SetParent(_decoy.transform, false);
+                    ring.transform.position = new Vector3(position.x, 0.02f, position.z);
+                    ring.transform.localScale = new Vector3(1.25f, 0.012f, 1.25f);
+                    var ringRend = ring.GetComponent<Renderer>();
+                    ringRend.sharedMaterial = s_hologramRingMaterial;
+                    ringRend.shadowCastingMode = ShadowCastingMode.Off;
+                    ringRend.receiveShadows = false;
                 }
             }
-            _decoy.transform.position = position;
+            else
+            {
+                // Fallback when running in headless/bare-capsule tests without character SkinnedMeshRenderer
+                GameObject fallback = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+                fallback.name = "DecoyFallback";
+                Destroy(fallback.GetComponent<Collider>());
+                fallback.transform.SetParent(_decoy.transform, false);
+                fallback.transform.localPosition = new Vector3(0f, 0.9f, 0f);
+                var rend = fallback.GetComponent<Renderer>();
+                rend.sharedMaterial = s_hologramMaterial != null ? s_hologramMaterial : _config.DecoyMaterial;
+                rend.shadowCastingMode = ShadowCastingMode.Off;
+            }
+
+            _decoyRenderers = _decoy.GetComponentsInChildren<Renderer>();
+            if (_decoyBlock == null) _decoyBlock = new MaterialPropertyBlock();
             _decoyRemaining = seconds;
+            _decoyDuration = Mathf.Max(0.05f, seconds);
+            ApplyDecoyHologramEffect();
         }
 
         private void TickDecoy(float deltaTime)
@@ -247,6 +356,28 @@ namespace MicroArena.Gameplay.Cards
             if (_decoyRemaining <= 0f)
             {
                 DestroyDecoy();
+                return;
+            }
+            ApplyDecoyHologramEffect();
+        }
+
+        private void ApplyDecoyHologramEffect()
+        {
+            if (_decoyRenderers == null || _decoyBlock == null) return;
+
+            float fade = Mathf.Clamp01(_decoyRemaining / Mathf.Min(0.35f, _decoyDuration));
+            float shimmer = 0.82f + 0.18f * Mathf.Sin(Time.time * 18f);
+            Color baseCol = new Color(0.10f, 0.68f, 1.0f, 0.48f * fade * shimmer);
+            Color emisCol = new Color(0.14f, 1.35f, 2.75f) * (fade * shimmer);
+
+            _decoyBlock.SetColor(BaseColorId, baseCol);
+            _decoyBlock.SetColor(EmissionColorId, emisCol);
+            for (int i = 0; i < _decoyRenderers.Length; i++)
+            {
+                if (_decoyRenderers[i] != null)
+                {
+                    _decoyRenderers[i].SetPropertyBlock(_decoyBlock);
+                }
             }
         }
 
@@ -256,12 +387,63 @@ namespace MicroArena.Gameplay.Cards
             {
                 Destroy(_decoy);
             }
+            for (int i = 0; i < _decoyMeshes.Count; i++)
+            {
+                if (_decoyMeshes[i] != null)
+                {
+                    Destroy(_decoyMeshes[i]);
+                }
+            }
+            _decoyMeshes.Clear();
+            _decoyRenderers = null;
             _decoy = null;
             _decoyRemaining = 0f;
+            _decoyDuration = 0f;
+        }
+
+        private static void EnsureHologramMaterials()
+        {
+            Shader lit = Shader.Find("Universal Render Pipeline/Lit") ?? Shader.Find("Standard");
+            if (lit == null) return;
+
+            if (s_hologramMaterial == null)
+            {
+                s_hologramMaterial = MakeHologramMat("DashDecoyHologram", lit,
+                    new Color(0.10f, 0.68f, 1.0f, 0.48f), new Color(0.14f, 1.35f, 2.75f));
+            }
+            if (s_hologramRingMaterial == null)
+            {
+                s_hologramRingMaterial = MakeHologramMat("DashDecoyRing", lit,
+                    new Color(0.15f, 0.82f, 1.0f, 0.35f), new Color(0.22f, 1.65f, 3.2f));
+            }
+        }
+
+        private static Material MakeHologramMat(string name, Shader shader, Color baseCol, Color emissionCol)
+        {
+            var mat = new Material(shader) { name = name };
+            mat.SetColor(BaseColorId, baseCol);
+            mat.color = baseCol;
+            mat.SetFloat("_Surface", 1f); // Transparent
+            mat.SetFloat("_Blend", 0f);   // Alpha
+            mat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+            mat.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+            mat.SetFloat("_ZWrite", 0f);
+            mat.SetFloat("_Smoothness", 0.85f);
+            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            mat.SetOverrideTag("RenderType", "Transparent");
+            mat.renderQueue = (int)RenderQueue.Transparent;
+            mat.EnableKeyword("_EMISSION");
+            mat.SetColor(EmissionColorId, emissionCol);
+            return mat;
         }
 
         private GameObject CreateMeteorMarker(Vector3 ground)
         {
+            if (_vfx != null)
+            {
+                return _vfx.CreateMeteorStrikeVisual(ground, _config.MeteorRadius, _config.MeteorDelay);
+            }
+
             GameObject marker = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             marker.name = "MeteorMarker";
             Destroy(marker.GetComponent<Collider>());
@@ -315,6 +497,7 @@ namespace MicroArena.Gameplay.Cards
             {
                 return;
             }
+            _vfx?.SpawnMeteorImpact(position, _config.MeteorRadius);
             Physics.SyncTransforms();
             _query.Gather(position, _config.MeteorRadius, _enemyLayers, _health.transform, _scratch);
             _chain.Clear();
@@ -356,6 +539,7 @@ namespace MicroArena.Gameplay.Cards
                     _burns.Remove(target);
                 }
             }
+            _vfx?.SyncActiveBurns(_burns);
         }
     }
 }

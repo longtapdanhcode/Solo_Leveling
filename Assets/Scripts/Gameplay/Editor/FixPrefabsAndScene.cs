@@ -22,7 +22,8 @@ namespace MicroArena.Gameplay.Editor
         private static void RunIfEditMode()
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode || Application.isBatchMode) return;
-            if (AssetDatabase.LoadAssetAtPath<AnimationClip>("Assets/Animations/Dash_InPlace.anim") == null)
+            if (AssetDatabase.LoadAssetAtPath<AnimationClip>("Assets/Animations/Dash_InPlace.anim") == null ||
+                AssetDatabase.LoadAssetAtPath<AnimationClip>("Assets/Animations/Attack_VoidWarden_InPlace.anim") == null)
             {
                 Execute();
             }
@@ -36,6 +37,7 @@ namespace MicroArena.Gameplay.Editor
             try
             {
                 ModelReplacer.EnsureInPlacePlayerAnimations();
+                ModelReplacer.EnsureInPlaceBossAnimations();
 
                 FixKaelenPrefab();
                 FixEnemyPrefab("Assets/Prefabs/Crawler.prefab", "Assets/Models/Crawler/Crawler.fbx", "Assets/Animations/Crawler.controller");
@@ -159,6 +161,12 @@ namespace MicroArena.Gameplay.Editor
                 {
                     root.AddComponent<EnemyAnimator>();
                     Debug.Log($"Added EnemyAnimator to {root.name} prefab root.");
+                }
+
+                // Ensure Boss prefabs rest on the floor (y = 0) instead of legacy primitive Y offset
+                if (root.GetComponent<MicroArena.Gameplay.Bosses.BossBase>() != null)
+                {
+                    root.transform.position = Vector3.zero;
                 }
 
                 // Ensure EnemyHealthBar on root

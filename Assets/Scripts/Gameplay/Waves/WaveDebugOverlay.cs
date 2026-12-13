@@ -16,8 +16,8 @@ namespace MicroArena.Gameplay.Waves
         private const float Height = 140f;
         private const float Margin = 10f;
 
-        /// <summary>True when the overlay may appear: Editor and development builds only, never a release build.</summary>
-        public static bool IsAllowed => Debug.isDebugBuild;
+        /// <summary>Disabled so the debug readout no longer appears on the game screen.</summary>
+        public static bool IsAllowed => false;
 
         [SerializeField] private WaveDirector _director;
         [Tooltip("Kaelen.")]

@@ -249,7 +249,7 @@ namespace MicroArena.Gameplay.Editor
             EditorUtility.SetDirty(controller);
         }
 
-        private static AnimationClip CreateInPlaceClip(string fbxPath, string animPath, bool alignTravelForward, bool loop)
+        private static AnimationClip CreateInPlaceClip(string fbxPath, string animPath, bool alignTravelForward, bool loop, float maxHipLift = -1f)
         {
             AnimationClip src = LoadClip(fbxPath);
             if (src == null) return null;
@@ -318,6 +318,21 @@ namespace MicroArena.Gameplay.Editor
                         var flat = AnimationCurve.Constant(0f, src.length, 0f);
                         AnimationUtility.SetEditorCurve(dst, b, flat);
                         continue;
+                    }
+                    if (maxHipLift >= 0f && b.propertyName == "m_LocalPosition.y")
+                    {
+                        var yCurve = AnimationUtility.GetEditorCurve(src, b);
+                        if (yCurve != null && yCurve.length > 0)
+                        {
+                            float maxY = yCurve.Evaluate(0f) + maxHipLift;
+                            var keys = yCurve.keys;
+                            for (int k = 0; k < keys.Length; k++)
+                            {
+                                if (keys[k].value > maxY) keys[k].value = maxY;
+                            }
+                            AnimationUtility.SetEditorCurve(dst, b, new AnimationCurve(keys));
+                            continue;
+                        }
                     }
                     if (alignTravelForward && Mathf.Abs(yawFixDegrees) > 0.1f &&
                         (b.propertyName == "m_LocalRotation.x" || b.propertyName == "m_LocalRotation.y" ||
@@ -392,6 +407,58 @@ namespace MicroArena.Gameplay.Editor
             }
 
             return dst;
+        }
+
+        public static void EnsureInPlaceBossAnimations()
+        {
+            EnsureFolder("Assets", "Animations");
+
+            var wardenWalk = CreateInPlaceClip("Assets/Models/VoidWardenBoss/Walk_Void Warden Boss.fbx", $"{AnimationsFolder}/Walk_VoidWarden_InPlace.anim", alignTravelForward: false, loop: true);
+            var wardenAttack = CreateInPlaceClip("Assets/Models/VoidWardenBoss/Attack_Void Warden Boss.fbx", $"{AnimationsFolder}/Attack_VoidWarden_InPlace.anim", alignTravelForward: false, loop: false, maxHipLift: 0.55f);
+            var wardenCast = CreateInPlaceClip("Assets/Models/VoidWardenBoss/Cast_Void Warden Boss.fbx", $"{AnimationsFolder}/Cast_VoidWarden_InPlace.anim", alignTravelForward: false, loop: false, maxHipLift: 0.55f);
+
+            var gargoyleWalk = CreateInPlaceClip("Assets/Models/GargoyleBoss/Walk_Gargoyle Boss.fbx", $"{AnimationsFolder}/Walk_Gargoyle_InPlace.anim", alignTravelForward: false, loop: true);
+            var gargoyleAttack = CreateInPlaceClip("Assets/Models/GargoyleBoss/Attack_Gargoyle Boss.fbx", $"{AnimationsFolder}/Attack_Gargoyle_InPlace.anim", alignTravelForward: false, loop: false, maxHipLift: 0.55f);
+
+            PatchBossController($"{AnimationsFolder}/VoidWardenBoss.controller", wardenWalk, wardenAttack, wardenCast, tightenExitTime: 0.80f);
+            PatchBossController($"{AnimationsFolder}/GargoyleBoss.controller", gargoyleWalk, gargoyleAttack, null, tightenExitTime: 0.85f);
+            AssetDatabase.SaveAssets();
+        }
+
+        private static void PatchBossController(string ctrlPath, AnimationClip walkClip, AnimationClip attackClip, AnimationClip castClip, float tightenExitTime)
+        {
+            var controller = AssetDatabase.LoadAssetAtPath<AnimatorController>(ctrlPath);
+            if (controller == null) return;
+
+            var root = controller.layers[0].stateMachine;
+            foreach (var child in root.states)
+            {
+                var st = child.state;
+                if (st.name == "Walk" && walkClip != null) st.motion = walkClip;
+                else if (st.name == "Attack" && attackClip != null)
+                {
+                    st.motion = attackClip;
+                    foreach (var tr in st.transitions)
+                    {
+                        if (tr.hasExitTime && tr.destinationState != null && tr.destinationState.name == "Idle")
+                        {
+                            tr.exitTime = tightenExitTime;
+                        }
+                    }
+                }
+                else if (st.name == "Cast" && castClip != null)
+                {
+                    st.motion = castClip;
+                    foreach (var tr in st.transitions)
+                    {
+                        if (tr.hasExitTime && tr.destinationState != null && tr.destinationState.name == "Idle")
+                        {
+                            tr.exitTime = tightenExitTime;
+                        }
+                    }
+                }
+            }
+            EditorUtility.SetDirty(controller);
         }
 
         private static void BuildCrawlerController()

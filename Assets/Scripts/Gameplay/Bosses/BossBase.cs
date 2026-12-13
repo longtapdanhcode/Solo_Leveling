@@ -27,7 +27,10 @@ namespace MicroArena.Gameplay.Bosses
 
         private readonly List<TelegraphView> _views = new List<TelegraphView>();
         private BossBrain _brain;
+        private BossSkillVfx _vfx;
         private Action<float> _hitKaelen; // cached: a method group passed to Tick would allocate every frame
+        private float _facingLockRemaining;
+        private Vector3 _lockedFacing = Vector3.forward;
 
         /// <summary>The boss tuning asset.</summary>
         public BossConfig Settings => _bossConfig;
@@ -75,22 +78,34 @@ namespace MicroArena.Gameplay.Bosses
         protected override void Awake()
         {
             base.Awake();
+            if (transform.Find("Model") != null && transform.position.y > 0.05f)
+            {
+                Vector3 p = transform.position;
+                transform.position = new Vector3(p.x, 0f, p.z);
+            }
             _brain = CreateBrain();
             _brain.OnTelegraphPlaced += AddView;
             _brain.OnTelegraphRemoved += RemoveView;
             _hitKaelen = HitKaelen;
+            _vfx = new BossSkillVfx(this);
+            if (this is VoidWarden warden)
+            {
+                warden.OnPhaseTwoStarted += () => _vfx?.OnPhaseTwoStarted();
+            }
         }
 
         /// <inheritdoc />
         protected override void OnDying()
         {
             _brain.Stop(); // before OnDied: the director's Victory / wave-end handlers run with every telegraph gone
+            _vfx?.ClearAll();
         }
 
         /// <inheritdoc />
         protected override void OnDestroy()
         {
             _brain?.Stop();
+            _vfx?.Dispose();
             base.OnDestroy();
         }
 
@@ -108,6 +123,16 @@ namespace MicroArena.Gameplay.Bosses
             };
             _brain.Tick(deltaTime, frame, _hitKaelen);
 
+            if (_facingLockRemaining > 0f)
+            {
+                _facingLockRemaining -= deltaTime;
+                TurnToward(_lockedFacing, 720f * deltaTime);
+            }
+            else if (DirectionToTarget.sqrMagnitude > 0.001f)
+            {
+                TurnToward(DirectionToTarget, 300f * deltaTime);
+            }
+
             if (_brain.WantsToMove)
             {
                 Move(DirectionToTarget, deltaTime);
@@ -121,6 +146,15 @@ namespace MicroArena.Gameplay.Bosses
             {
                 view.Refresh();
             }
+            _vfx?.Tick(deltaTime);
+        }
+
+        private void TurnToward(Vector3 flatDir, float maxDegrees)
+        {
+            flatDir.y = 0f;
+            if (flatDir.sqrMagnitude < 0.001f) return;
+            Quaternion targetRot = Quaternion.LookRotation(flatDir.normalized, Vector3.up);
+            transform.rotation = Quaternion.RotateTowards(transform.rotation, targetRot, maxDegrees);
         }
 
         private void HitKaelen(float damage)
@@ -131,6 +165,7 @@ namespace MicroArena.Gameplay.Bosses
         private void AddView(Telegraph telegraph)
         {
             _views.Add(new TelegraphView(telegraph, _bossConfig, _telegraphMaterial));
+            _vfx?.OnTelegraphPlaced(telegraph);
             if (telegraph.Shape.IsCircle)
             {
                 if (this is GargoyleTyrant)
@@ -144,12 +179,16 @@ namespace MicroArena.Gameplay.Bosses
             }
             else
             {
+                _lockedFacing = telegraph.Shape.Direction;
+                _facingLockRemaining = telegraph.Duration;
+                transform.rotation = Quaternion.LookRotation(_lockedFacing, Vector3.up);
                 OnAttackStarted?.Invoke();
             }
         }
 
         private void RemoveView(Telegraph telegraph)
         {
+            _vfx?.OnTelegraphRemoved(telegraph);
             for (int i = 0; i < _views.Count; i++)
             {
                 if (_views[i].Telegraph == telegraph)
