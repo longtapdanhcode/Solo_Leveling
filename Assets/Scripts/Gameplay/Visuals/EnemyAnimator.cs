@@ -5,7 +5,8 @@ using UnityEngine;
 namespace MicroArena.Gameplay.Visuals
 {
     /// <summary>
-    /// Drives an enemy or boss Animator from gameplay states and events.
+    /// Drives an enemy or boss Animator from gameplay states and events,
+    /// disabling root motion and anchoring horizontal hip drift in-place.
     /// </summary>
     public sealed class EnemyAnimator : MonoBehaviour
     {
@@ -24,6 +25,8 @@ namespace MicroArena.Gameplay.Visuals
         private VoidCaster _voidCaster;
         private VolatileHusk _volatileHusk;
         private BossBase _boss;
+        private Transform _hips;
+        private float _restHipY = -1f;
         private Vector3 _prevPosition;
 
         private void Awake()
@@ -36,11 +39,44 @@ namespace MicroArena.Gameplay.Visuals
             _volatileHusk = _enemy as VolatileHusk;
             _boss = _enemy as BossBase;
 
+            if (_animator != null)
+            {
+                _animator.applyRootMotion = false;
+                CacheHips();
+            }
+
             _prevPosition = transform.position;
+        }
+
+        private void CacheHips()
+        {
+            if (_animator == null) return;
+            _hips = FindChildRecursive(_animator.transform, "mixamorig:Hips")
+                 ?? FindChildRecursive(_animator.transform, "Hips");
+            if (_hips != null)
+            {
+                _restHipY = _hips.localPosition.y;
+            }
+        }
+
+        private static Transform FindChildRecursive(Transform root, string targetName)
+        {
+            if (root == null) return null;
+            if (root.name == targetName) return root;
+            for (int i = 0; i < root.childCount; i++)
+            {
+                Transform match = FindChildRecursive(root.GetChild(i), targetName);
+                if (match != null) return match;
+            }
+            return null;
         }
 
         private void OnEnable()
         {
+            if (_animator != null)
+            {
+                _animator.applyRootMotion = false;
+            }
             if (_enemy != null)
             {
                 _enemy.OnHit += HandleHit;
@@ -102,6 +138,25 @@ namespace MicroArena.Gameplay.Visuals
 
             bool isMoving = diff.sqrMagnitude > 0.00005f;
             _animator.SetBool(IsMovingHash, isMoving);
+        }
+
+        private void LateUpdate()
+        {
+            // Keep Hips horizontal offset anchored to the enemy/boss root while alive so Mixamo jump/lunge
+            // animations (such as VoidWarden's attack/cast) never displace the mesh off its hitbox or telegraph.
+            if (_hips != null && (_enemy == null || _enemy.IsAlive))
+            {
+                Vector3 localPos = _hips.localPosition;
+                float clampedY = localPos.y;
+                if (_boss != null && _restHipY >= 0f)
+                {
+                    clampedY = Mathf.Clamp(localPos.y, Mathf.Max(0.15f, _restHipY - 0.55f), _restHipY + 0.65f);
+                }
+                if (Mathf.Abs(localPos.x) > 0.001f || Mathf.Abs(localPos.z) > 0.001f || !Mathf.Approximately(clampedY, localPos.y))
+                {
+                    _hips.localPosition = new Vector3(0f, clampedY, 0f);
+                }
+            }
         }
 
         private void HandleAttack()

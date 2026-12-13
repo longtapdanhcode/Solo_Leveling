@@ -13,6 +13,7 @@ using MicroArena.Gameplay.Enemies;
 using MicroArena.Gameplay.Waves;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.Rendering;
 
 namespace MicroArena.Gameplay.Player
 {
@@ -158,9 +159,319 @@ namespace MicroArena.Gameplay.Player
             }
 
             LastBurstHits = hits;
-            StartRing();
+            SpawnProgressiveFireCircle(origin);
             OnBurst?.Invoke(hits);
             return true;
+        }
+
+        private static Texture2D s_fireTex;
+        private static Texture2D s_flameRibbonTex;
+        private static Material s_fireParticleMat;
+        private static Material s_fireRibbonMat;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStaticVfx()
+        {
+            s_fireTex = null;
+            s_flameRibbonTex = null;
+            s_fireParticleMat = null;
+            s_fireRibbonMat = null;
+        }
+
+        private void SpawnProgressiveFireCircle(Vector3 origin)
+        {
+            EnsureFireVfxResources();
+            Vector3 ground = new Vector3(origin.x, 0.06f, origin.z);
+            float radius = (_config != null ? _config.ShockwaveRadius : 6f) * 0.90f;
+
+            Vector3 fwd = _player != null ? _player.FacingDirection : transform.forward;
+            fwd.y = 0f;
+            float startAngle = fwd.sqrMagnitude > 0.001f ? Mathf.Atan2(fwd.x, fwd.z) : 0f;
+
+            // Matched to SoulBurst_InPlace.anim (1.833s / 1.8x speed ≈ 1.02s + 0.13s transition = 1.15s total)
+            const float sweepSeconds = 0.85f;
+            const float totalSeconds = 1.15f;
+
+            var go = new GameObject("SoulBurstFireCircle");
+            go.transform.position = ground;
+            var vfx = go.AddComponent<ProgressiveFireCircleVfx>();
+            vfx.Begin(ground, radius, startAngle, sweepSeconds, totalSeconds, s_fireRibbonMat, s_fireParticleMat);
+        }
+
+        private static void EnsureFireVfxResources()
+        {
+            if (s_fireTex == null)
+            {
+                s_fireTex = BuildRadialTex("SoulBurstFireDot", 64, r => Mathf.Pow(Mathf.Clamp01(1f - r), 1.9f));
+            }
+            if (s_flameRibbonTex == null)
+            {
+                s_flameRibbonTex = BuildRibbonFlameTex("SoulBurstFlameRibbon", 64);
+            }
+            Shader pShader = Shader.Find("Universal Render Pipeline/Particles/Unlit")
+                             ?? Shader.Find("Particles/Standard Unlit")
+                             ?? Shader.Find("Sprites/Default")
+                             ?? Shader.Find("Universal Render Pipeline/Lit");
+            if (s_fireParticleMat == null && pShader != null)
+            {
+                s_fireParticleMat = MakeAdditiveMat("SoulBurstFireParticleMat", pShader, s_fireTex);
+            }
+            if (s_fireRibbonMat == null && pShader != null)
+            {
+                s_fireRibbonMat = MakeAdditiveMat("SoulBurstFlameRibbonMat", pShader, s_flameRibbonTex);
+            }
+        }
+
+        private static Texture2D BuildRibbonFlameTex(string name, int size)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false) { name = name, wrapMode = TextureWrapMode.Repeat };
+            var px = new Color32[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                float v = (y + 0.5f) / size; // 0 = inner edge, 1 = outer edge
+                float band = Mathf.Sin(v * Mathf.PI);
+                float core = Mathf.Pow(Mathf.Clamp01(band), 1.8f);
+                for (int x = 0; x < size; x++)
+                {
+                    float u = (x + 0.5f) / size;
+                    float wave = 0.85f + 0.15f * Mathf.Sin(u * Mathf.PI * 4f + v * 5f);
+                    px[y * size + x] = new Color(1f, 1f, 1f, Mathf.Clamp01(core * wave));
+                }
+            }
+            tex.SetPixels32(px);
+            tex.Apply();
+            return tex;
+        }
+
+        private static Material MakeAdditiveMat(string name, Shader shader, Texture2D tex)
+        {
+            var mat = new Material(shader) { name = name };
+            mat.SetColor(BaseColorId, Color.white);
+            mat.color = Color.white;
+            if (tex != null)
+            {
+                mat.SetTexture("_BaseMap", tex);
+                mat.SetTexture("_MainTex", tex);
+                mat.mainTexture = tex;
+            }
+            mat.SetFloat("_Surface", 1f);
+            mat.SetFloat("_Blend", 2f);
+            mat.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+            mat.SetFloat("_DstBlend", (float)BlendMode.One);
+            mat.SetFloat("_ZWrite", 0f);
+            mat.SetFloat("_Cull", 0f);
+            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            mat.SetOverrideTag("RenderType", "Transparent");
+            mat.renderQueue = (int)RenderQueue.Transparent;
+            return mat;
+        }
+
+        private static Texture2D BuildRadialTex(string name, int size, Func<float, float> falloff)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false) { name = name, wrapMode = TextureWrapMode.Clamp };
+            var px = new Color32[size * size];
+            float half = size * 0.5f;
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float r = Vector2.Distance(new Vector2(x + 0.5f, y + 0.5f), new Vector2(half, half)) / half;
+                    float a = r >= 1f ? 0f : Mathf.Clamp01(falloff(r));
+                    px[y * size + x] = new Color(1f, 1f, 1f, a);
+                }
+            }
+            tex.SetPixels32(px);
+            tex.Apply();
+            return tex;
+        }
+
+        private sealed class ProgressiveFireCircleVfx : MonoBehaviour
+        {
+            private const int Segments = 72;
+
+            private Vector3 _ground;
+            private float _radius;
+            private float _startAngle;
+            private float _sweepSeconds;
+            private float _totalSeconds;
+            private float _elapsed;
+            private bool _connected;
+
+            private Mesh _mesh;
+            private MeshRenderer _mr;
+            private MaterialPropertyBlock _block;
+            private ParticleSystem _trailPs;
+            private ParticleSystem.EmissionModule _trailEmission;
+            private Light _headLight;
+
+            public void Begin(Vector3 ground, float radius, float startAngle, float sweepSeconds, float totalSeconds,
+                Material ribbonMat, Material particleMat)
+            {
+                _ground = ground;
+                _radius = radius;
+                _startAngle = startAngle;
+                _sweepSeconds = sweepSeconds;
+                _totalSeconds = totalSeconds;
+                _block = new MaterialPropertyBlock();
+
+                _mesh = new Mesh { name = "ProgressiveFireRingMesh" };
+                _mesh.MarkDynamic();
+                gameObject.AddComponent<MeshFilter>().sharedMesh = _mesh;
+                _mr = gameObject.AddComponent<MeshRenderer>();
+                _mr.sharedMaterial = ribbonMat;
+                _mr.shadowCastingMode = ShadowCastingMode.Off;
+                _mr.receiveShadows = false;
+
+                if (particleMat != null)
+                {
+                    var tipGo = new GameObject("FlameTipEmitter");
+                    tipGo.SetActive(false);
+                    tipGo.transform.SetParent(transform, false);
+                    _trailPs = tipGo.AddComponent<ParticleSystem>();
+                    var main = _trailPs.main;
+                    main.playOnAwake = true;
+                    main.loop = true;
+                    main.simulationSpace = ParticleSystemSimulationSpace.World;
+                    main.startLifetime = new ParticleSystem.MinMaxCurve(0.28f, 0.48f);
+                    main.startSpeed = new ParticleSystem.MinMaxCurve(0.25f, 1.1f);
+                    main.startSize = new ParticleSystem.MinMaxCurve(0.45f, 0.85f);
+                    main.gravityModifier = -0.65f;
+                    main.maxParticles = 140;
+
+                    _trailEmission = _trailPs.emission;
+                    _trailEmission.enabled = true;
+                    _trailEmission.rateOverTime = 70f;
+
+                    var sh = _trailPs.shape;
+                    sh.enabled = true;
+                    sh.shapeType = ParticleSystemShapeType.Sphere;
+                    sh.radius = 0.22f;
+
+                    var col = _trailPs.colorOverLifetime;
+                    col.enabled = true;
+                    var grad = new Gradient();
+                    grad.SetKeys(
+                        new[]
+                        {
+                            new GradientColorKey(new Color(1f, 0.88f, 0.35f), 0f),
+                            new GradientColorKey(new Color(1f, 0.36f, 0.06f), 0.55f),
+                            new GradientColorKey(new Color(0.55f, 0.08f, 0.02f), 1f)
+                        },
+                        new[] { new GradientAlphaKey(0.95f, 0f), new GradientAlphaKey(0f, 1f) });
+                    col.color = new ParticleSystem.MinMaxGradient(grad);
+
+                    var sz = _trailPs.sizeOverLifetime;
+                    sz.enabled = true;
+                    sz.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.EaseInOut(0f, 1f, 1f, 0.1f));
+
+                    var psr = tipGo.GetComponent<ParticleSystemRenderer>();
+                    psr.sharedMaterial = particleMat;
+                    psr.shadowCastingMode = ShadowCastingMode.Off;
+                    tipGo.SetActive(true);
+
+                    _headLight = tipGo.AddComponent<Light>();
+                    _headLight.type = LightType.Point;
+                    _headLight.color = new Color(1f, 0.45f, 0.10f);
+                    _headLight.range = 6.5f;
+                    _headLight.intensity = 6f;
+                    _headLight.shadows = LightShadows.None;
+                }
+
+                UpdateGeometry(0.02f, 1f);
+            }
+
+            private void Update()
+            {
+                _elapsed += Time.deltaTime;
+                if (_elapsed >= _totalSeconds)
+                {
+                    if (_mesh != null) Destroy(_mesh);
+                    Destroy(gameObject);
+                    return;
+                }
+
+                float sweep = Mathf.Clamp01(_elapsed / _sweepSeconds);
+
+                if (sweep >= 1f && !_connected)
+                {
+                    _connected = true;
+                    if (_trailPs != null)
+                    {
+                        _trailEmission.enabled = false;
+                        _trailPs.Emit(18);
+                    }
+                }
+
+                // Fade cleanly during the final stretch right as the SoulBurst animation ends
+                float fade = 1f;
+                if (_elapsed > _sweepSeconds)
+                {
+                    float tOut = Mathf.Clamp01((_elapsed - _sweepSeconds) / (_totalSeconds - _sweepSeconds));
+                    fade = 1f - tOut * tOut;
+                }
+
+                float connectPulse = _connected ? 1f + 0.35f * Mathf.Max(0f, 1f - (_elapsed - _sweepSeconds) * 5f) : 1f;
+                UpdateGeometry(Mathf.Max(0.01f, sweep), fade * connectPulse);
+
+                if (_trailPs != null)
+                {
+                    float curAngle = _startAngle + sweep * Mathf.PI * 2f;
+                    Vector3 tipWorld = _ground + new Vector3(Mathf.Sin(curAngle), 0.15f, Mathf.Cos(curAngle)) * _radius;
+                    _trailPs.transform.position = tipWorld;
+                    if (_headLight != null)
+                    {
+                        _headLight.intensity = 6f * fade * connectPulse;
+                    }
+                }
+            }
+
+            private void UpdateGeometry(float sweep, float intensity)
+            {
+                int activeSegs = Mathf.Clamp(Mathf.CeilToInt(sweep * Segments), 1, Segments);
+                float totalRad = sweep * Mathf.PI * 2f;
+                float stepRad = totalRad / activeSegs;
+
+                var verts = new Vector3[(activeSegs + 1) * 2];
+                var uvs = new Vector2[(activeSegs + 1) * 2];
+                var tris = new int[activeSegs * 6];
+
+                for (int i = 0; i <= activeSegs; i++)
+                {
+                    float u = i / (float)activeSegs;
+                    float ang = _startAngle + stepRad * i;
+                    Vector3 dir = new Vector3(Mathf.Sin(ang), 0f, Mathf.Cos(ang));
+
+                    // Taper tips softly before the circle closes; full thick ring once connected
+                    float edgeTaper = _connected ? 1f : Mathf.Clamp01(Mathf.Sin(u * Mathf.PI) * 2.2f);
+                    float halfWidth = Mathf.Lerp(0.14f, 0.42f, edgeTaper);
+                    float innerR = Mathf.Max(0.5f, _radius - halfWidth);
+                    float outerR = _radius + halfWidth;
+
+                    verts[i * 2] = dir * innerR;
+                    verts[i * 2 + 1] = dir * outerR;
+                    uvs[i * 2] = new Vector2(u * 4f - Time.time * 1.2f, 0f);
+                    uvs[i * 2 + 1] = new Vector2(u * 4f - Time.time * 1.2f, 1f);
+
+                    if (i < activeSegs)
+                    {
+                        int vi = i * 2, ti = i * 6;
+                        tris[ti] = vi; tris[ti + 1] = vi + 1; tris[ti + 2] = vi + 3;
+                        tris[ti + 3] = vi; tris[ti + 4] = vi + 3; tris[ti + 5] = vi + 2;
+                    }
+                }
+
+                _mesh.Clear();
+                _mesh.vertices = verts;
+                _mesh.uv = uvs;
+                _mesh.triangles = tris;
+                _mesh.RecalculateNormals();
+                _mesh.RecalculateBounds();
+
+                Color c = new Color(1f, 0.42f, 0.08f, 0.95f) * (2.6f * intensity);
+                c.a = Mathf.Clamp01(intensity);
+                _block.SetColor(BaseColorId, c);
+                _mr.SetPropertyBlock(_block);
+            }
         }
 
         private void Awake()

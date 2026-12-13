@@ -130,6 +130,10 @@ namespace MicroArena.Gameplay.Cards
             }
             CardConfig card = _offered[index];
             CardEffects.Apply(card, _stack, _health);
+            if (_effects != null)
+            {
+                _effects.NotifyCardPicked(card);
+            }
             CloseView();
             _director.ContinueFromCardPick();
         }
