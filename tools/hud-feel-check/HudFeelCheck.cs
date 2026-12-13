@@ -591,10 +591,10 @@ namespace MicroArena.Gameplay.Editor
                 {
                     wrongFont++;
                 }
-                else if (!string.IsNullOrEmpty(text.text) && !text.font.HasCharacters(text.text, out List<char> missing))
+                else if (!string.IsNullOrEmpty(text.text) && !text.font.HasCharacters(text.text, out uint[] missing, true, false))
                 {
                     missingGlyphs++;
-                    missingList.Add($"{text.name}:{new string(missing.ToArray())}");
+                    missingList.Add($"{text.name}:{string.Concat(System.Array.ConvertAll(missing, c => char.ConvertFromUtf32((int)c)))}");
                 }
             }
             Check($"fonts: all {texts.Length} TMP texts (HUD, end screens, card pick) use Be Vietnam Pro Regular/Bold", texts.Length > 30 && wrongFont == 0);
