@@ -88,6 +88,18 @@ namespace MicroArena.UI
         }
 
         /// <summary>
+        /// Keeps <paramref name="text"/> on one line: wrapping off, and the font shrinks (down to
+        /// <paramref name="minSize"/>) instead of spilling past its rect. The current font size is the maximum.
+        /// </summary>
+        public static void FitOneLine(TextMeshProUGUI text, float minSize)
+        {
+            text.textWrappingMode = TextWrappingModes.NoWrap;
+            text.fontSizeMax = text.fontSize;
+            text.fontSizeMin = Mathf.Min(minSize, text.fontSize);
+            text.enableAutoSizing = true;
+        }
+
+        /// <summary>
         /// Creates a horizontal bar: a background and a left-anchored fill; returns the fill image. Set the value with
         /// <see cref="SetFill"/> (anchor based, so it needs no sprite). The background is the fill's parent.
         /// </summary>

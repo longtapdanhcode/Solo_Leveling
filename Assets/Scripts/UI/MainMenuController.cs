@@ -339,6 +339,7 @@ namespace MicroArena.UI
             badgeText.rectTransform.offsetMin = new Vector2(38f, 0f);
             badgeText.rectTransform.offsetMax = new Vector2(-14f, 0f);
             badgeText.characterSpacing = 1.6f;
+            UiKit.FitOneLine(badgeText, 12f);
 
             // Main Game Title glow + text: "SOLO-LEVELING"
             RectTransform titleGlowRect = UiKit.Place("TitleGlow", parent, new Vector2(0f, 1f), new Vector2(-28f, -46f), new Vector2(700f, 148f));
@@ -352,6 +353,9 @@ namespace MicroArena.UI
             shadow.rectTransform.anchoredPosition = new Vector2(4f, -66f);
             shadow.rectTransform.sizeDelta = new Vector2(720f, 110f);
             shadow.characterSpacing = 2.5f;
+            // At 88pt "SOLO-LEVELING" is wider than 720px: wrapped at the hyphen, the two middle-aligned lines spilled
+            // over the badge and the subtitle. One line, shrinking to fit; shadow and title get the same size.
+            UiKit.FitOneLine(shadow, 56f);
 
             TextMeshProUGUI title = UiKit.CreateText("GameTitle", parent, "SOLO-LEVELING", _boldFont, 88f,
                 TextPrimary, TextAlignmentOptions.Left);
@@ -361,6 +365,7 @@ namespace MicroArena.UI
             title.rectTransform.anchoredPosition = new Vector2(0f, -62f);
             title.rectTransform.sizeDelta = new Vector2(720f, 110f);
             title.characterSpacing = 2.5f;
+            UiKit.FitOneLine(title, 56f);
 
             // Accent divider bar
             RectTransform divider = UiKit.Place("TitleDivider", parent, new Vector2(0f, 1f), new Vector2(0f, -172f), new Vector2(560f, 3f));
@@ -374,6 +379,7 @@ namespace MicroArena.UI
             subtitle.rectTransform.anchoredPosition = new Vector2(2f, -184f);
             subtitle.rectTransform.sizeDelta = new Vector2(680f, 34f);
             subtitle.characterSpacing = 1.4f;
+            UiKit.FitOneLine(subtitle, 15f);
         }
 
         private void BuildMenuButtons(RectTransform parent)
@@ -458,6 +464,7 @@ namespace MicroArena.UI
             title.rectTransform.offsetMin = new Vector2(34f, 2f);
             title.rectTransform.offsetMax = new Vector2(-126f, -10f);
             title.characterSpacing = 1f;
+            UiKit.FitOneLine(title, 18f);
 
             TextMeshProUGUI sub = UiKit.CreateText("Subtitle", inner, subText, _font, 16.5f, TextMuted, TextAlignmentOptions.Left);
             sub.rectTransform.anchorMin = new Vector2(0f, 0f);
@@ -511,6 +518,8 @@ namespace MicroArena.UI
             _recordSummaryText.rectTransform.anchorMax = Vector2.one;
             _recordSummaryText.rectTransform.offsetMin = new Vector2(22f, 0f);
             _recordSummaryText.rectTransform.offsetMax = new Vector2(-22f, 0f);
+            // The record line wrapped its last number ("LƯỢT CHƠI: 1") onto a second line past the pill.
+            UiKit.FitOneLine(_recordSummaryText, 12f);
         }
 
         private void BuildRightHint(Transform root)
