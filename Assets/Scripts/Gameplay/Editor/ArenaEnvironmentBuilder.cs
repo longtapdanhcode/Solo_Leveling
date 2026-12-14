@@ -14,7 +14,8 @@ namespace MicroArena.Gameplay.Editor
 {
     /// <summary>
     /// Dresses the 40x40m Arena scene as the "Night-City Underground Hunter Arena". The geometry is the Blender-made
-    /// <c>Assets/Models/Arena/ArenaMap.fbx</c> (floor, walls, perimeter, plaza, metro, skyline); this builder places it,
+    /// <c>Assets/Models/Arena/ArenaMap.fbx</c> (floor, walls, perimeter, plaza, metro, skyline), exported from the source
+    /// file <c>art-source/arena/ArenaMap.blend</c> (kept outside Assets/ so Unity does not import it); this builder places it,
     /// keeps the gameplay Floor/Wall boxes as invisible colliders, and adds the lights, fog and post-processing.
     /// Player/enemy prefabs and the gameplay bounds are never changed. It runs only when called: from the menu,
     /// from <see cref="ArenaSceneBuilder"/>, or with <c>-executeMethod</c> (<see cref="BuildFromCommandLine"/>).
