@@ -51,6 +51,7 @@ namespace MicroArena.Gameplay.Editor
             BuildShowcaseStage();
             MainMenuShowcase showcase = BuildKaelenShowcase();
             BuildMainMenuUi(showcase);
+            AudioSceneSetup.ApplyToMainMenu(scene, AudioSceneSetup.EnsureConfig()); // polish T3: menu music + UI sounds
 
             EditorSceneManager.SaveScene(scene, MainMenuScenePath);
             UpdateBuildSettings();

@@ -122,6 +122,21 @@ namespace MicroArena.Gameplay.Cards
             _pickView.Show(_offered, HandlePicked);
         }
 
+        /// <summary>Cards that can be offered.</summary>
+        public CardPoolConfig Pool => _pool;
+
+        /// <summary>
+        /// Playtest panel (Editor and development builds only): applies <paramref name="card"/> as if it were picked,
+        /// without a card pick screen. Returns false at the card's stack cap.
+        /// </summary>
+        public bool DebugGrant(CardConfig card)
+        {
+            if (!Debug.isDebugBuild || card == null || _stack.IsCapped(card)) return false;
+            CardEffects.Apply(card, _stack, _health);
+            if (_effects != null) _effects.NotifyCardPicked(card);
+            return true;
+        }
+
         private void HandlePicked(int index)
         {
             if (_offered == null || index < 0 || index >= _offered.Count || _runState.Phase != RunPhase.CardPick)

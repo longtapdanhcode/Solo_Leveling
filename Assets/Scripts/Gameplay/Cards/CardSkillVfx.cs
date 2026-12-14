@@ -13,7 +13,7 @@ namespace MicroArena.Gameplay.Cards
     /// Procedural visual effects for all 9 upgrade card skills so every picked core skill is
     /// immediately readable on Kaelen, on her attacks, and on afflicted enemies.
     /// </summary>
-    internal sealed class CardSkillVfx : IDisposable
+    internal sealed partial class CardSkillVfx : IDisposable
     {
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
         private static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
@@ -58,6 +58,7 @@ namespace MicroArena.Gameplay.Cards
             s_meteorRockMat = null;
             s_sphereMesh = null;
             s_quadMesh = null;
+            ResetSignatureStatics();
         }
 
         public CardSkillVfx(Transform hostRoot, Health health, PlayerController player)
@@ -129,6 +130,7 @@ namespace MicroArena.Gameplay.Cards
                     SpawnRing(pos, 2.4f, new Color(0.85f, 0.20f, 1f) * 2.4f, 0.55f);
                     break;
             }
+            PlayPickSignature(card.Effect, pos); // per-card motion on top of the coloured ring
         }
 
         public void Tick(float dt, ModifierStack stack)
@@ -233,6 +235,8 @@ namespace MicroArena.Gameplay.Cards
             {
                 SpawnSlashArc(origin, facing, tilt, slashRadius * 0.92f, new Color(1f, 0.78f, 0.22f) * 2.0f, 0.18f);
             }
+
+            PlaySwingSignatures(origin, facing, slashRadius, hasBurn, stack.KillHealPercent > 0f, hasChainStep, hasDmg, isRaging);
         }
 
         private void SpawnSlashArc(Vector3 origin, Quaternion facing, float rollTilt, float radius, Color hdrColor, float duration)
@@ -395,6 +399,7 @@ namespace MicroArena.Gameplay.Cards
             SpawnBurstParticles(groundPos + Vector3.up * 0.4f, fire, 38, 0.75f, 2.2f);
             SpawnBurstParticles(groundPos + Vector3.up * 0.3f, new Color(1f, 0.82f, 0.3f), 20, 0.55f, 1.3f);
             SpawnPointFlash(groundPos + Vector3.up * 1.2f, fire, 10f, radius * 3.2f, 0.45f);
+            MeteorImpactExtras(groundPos, radius);
         }
 
         #endregion

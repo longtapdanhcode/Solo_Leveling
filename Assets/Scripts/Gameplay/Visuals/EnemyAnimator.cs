@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using MicroArena.Gameplay.Bosses;
 using MicroArena.Gameplay.Enemies;
 using UnityEngine;
@@ -19,6 +20,7 @@ namespace MicroArena.Gameplay.Visuals
         private static readonly int DieHash = Animator.StringToHash("Die");
 
         [SerializeField] private Animator _animator;
+        private HashSet<int> _triggers; // trigger parameters of the controller, read once
         [SerializeField] private EnemyBase _enemy;
 
         private Crawler _crawler;
@@ -163,7 +165,7 @@ namespace MicroArena.Gameplay.Visuals
         {
             if (_animator != null && _enemy != null && _enemy.IsAlive)
             {
-                _animator.SetTrigger(AttackHash);
+                TrySetTrigger(AttackHash);
             }
         }
 
@@ -171,7 +173,7 @@ namespace MicroArena.Gameplay.Visuals
         {
             if (_animator != null && _enemy != null && _enemy.IsAlive)
             {
-                _animator.SetTrigger(CastHash);
+                TrySetTrigger(CastHash);
             }
         }
 
@@ -179,7 +181,7 @@ namespace MicroArena.Gameplay.Visuals
         {
             if (_animator != null && _enemy != null && _enemy.IsAlive)
             {
-                _animator.SetTrigger(ChargeHash);
+                TrySetTrigger(ChargeHash);
             }
         }
 
@@ -187,15 +189,30 @@ namespace MicroArena.Gameplay.Visuals
         {
             if (_animator != null)
             {
-                _animator.SetTrigger(ExplodeHash);
+                TrySetTrigger(ExplodeHash);
             }
+        }
+
+        // Not every enemy controller has every trigger (e.g. no Hit state): calling a missing one logs a warning each hit.
+        private void TrySetTrigger(int hash)
+        {
+            if (_animator == null || _animator.runtimeAnimatorController == null) return;
+            if (_triggers == null)
+            {
+                _triggers = new HashSet<int>();
+                foreach (AnimatorControllerParameter parameter in _animator.parameters)
+                {
+                    if (parameter.type == AnimatorControllerParameterType.Trigger) _triggers.Add(parameter.nameHash);
+                }
+            }
+            if (_triggers.Contains(hash)) _animator.SetTrigger(hash);
         }
 
         private void HandleHit()
         {
             if (_animator != null && _enemy != null && _enemy.IsAlive)
             {
-                _animator.SetTrigger(HitHash);
+                TrySetTrigger(HitHash);
             }
         }
     }

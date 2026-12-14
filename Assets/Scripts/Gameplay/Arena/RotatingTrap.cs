@@ -22,6 +22,13 @@ namespace MicroArena.Gameplay.Arena
 
         private float _cooldownRemaining;
 
+        // Polish 2026-12-14: the plasma-blade look is built at run time, so the existing prefab needs no rebuild.
+        private void Awake()
+        {
+            if (!TryGetComponent(out RotatingTrapVisual visual)) visual = gameObject.AddComponent<RotatingTrapVisual>();
+            visual.Configure(_config);
+        }
+
         /// <summary>Injects dependencies when building the object. Call before the object is activated.</summary>
         public void Configure(WaveConfig config, Health target)
         {
