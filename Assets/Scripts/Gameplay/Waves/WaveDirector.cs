@@ -112,6 +112,8 @@ namespace MicroArena.Gameplay.Waves
         public event Action OnBossCleared;
         /// <summary>Raised when a Volatile Husk explodes (its fuse ended): (position). Story 007 screen shake.</summary>
         public event Action<Vector3> OnEnemyExploded;
+        /// <summary>Raised for every enemy and boss spawned, after it is configured. Polish T3: audio listens to its own events.</summary>
+        public event Action<EnemyBase> OnEnemySpawned;
 
         /// <summary>Run state machine (phase and wave number).</summary>
         public RunState Run => _runState;
@@ -186,6 +188,28 @@ namespace MicroArena.Gameplay.Waves
         /// him back at his scene position (arena centre), then raises <see cref="OnRunReset"/>. Usable from any phase.
         /// </summary>
         public void RestartRun()
+        {
+            RestartRunInternal();
+        }
+
+        /// <summary>Playtest panel (Editor and development builds only): new run starting at <paramref name="wave"/>.</summary>
+        public void DebugRestartAtWave(int wave)
+        {
+            if (!Debug.isDebugBuild) return;
+            _startWave = Mathf.Clamp(wave, 1, _config.WaveCount);
+            RestartRunInternal();
+        }
+
+        /// <summary>Playtest panel (Editor and development builds only): Kaelen takes no damage while on.</summary>
+        public void DebugSetInvulnerable(bool on)
+        {
+            if (Debug.isDebugBuild) _invulnerable = on;
+        }
+
+        /// <summary>True when wave <paramref name="wave"/> (1-based) is a boss wave.</summary>
+        public bool IsBossWave(int wave) => _config.GetWave(wave).Goal == WaveGoal.Boss;
+
+        private void RestartRunInternal()
         {
             _pending = PendingAction.None;
             _waveActive = false;
@@ -438,6 +462,7 @@ namespace MicroArena.Gameplay.Waves
             }
             _alive.Add(enemy);
             enemy.transform.SetParent(null, true); // leaves the inactive staging: Awake runs now, configured
+            OnEnemySpawned?.Invoke(enemy);
             return enemy;
         }
 

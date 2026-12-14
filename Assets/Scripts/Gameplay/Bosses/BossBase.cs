@@ -40,6 +40,8 @@ namespace MicroArena.Gameplay.Bosses
         public event Action OnAttackStarted;
         /// <summary>Raised when the boss places a cast telegraph (pull, burst, meteor).</summary>
         public event Action OnCastStarted;
+        /// <summary>Raised when a telegraph runs its full time and its hit goes off (not when it is cancelled). True for a circle.</summary>
+        public event Action<bool> OnTelegraphLanded;
         /// <summary>The attack logic (telegraphs, cooldown, phase).</summary>
         public BossBrain Brain => _brain;
         /// <inheritdoc />
@@ -189,6 +191,10 @@ namespace MicroArena.Gameplay.Bosses
         private void RemoveView(Telegraph telegraph)
         {
             _vfx?.OnTelegraphRemoved(telegraph);
+            if (telegraph.Progress >= 1f && IsAlive) // a cancelled telegraph (boss died, run reset) never reached its full time
+            {
+                OnTelegraphLanded?.Invoke(telegraph.Shape.IsCircle);
+            }
             for (int i = 0; i < _views.Count; i++)
             {
                 if (_views[i].Telegraph == telegraph)

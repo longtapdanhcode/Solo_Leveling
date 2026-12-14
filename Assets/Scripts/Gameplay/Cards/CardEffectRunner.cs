@@ -2,6 +2,7 @@
 // design/narrative/kich_ban_chuan.md sections 6.2 and 6.3. Decisions 2026-11-05: card damage (burn, chain, meteor) is flat,
 // with no damage multiplier, crit or hit-stop; a meteor pending at wave end still lands; everything clears on run reset.
 
+using System;
 using System.Collections.Generic;
 using MicroArena.Gameplay.Combat;
 using MicroArena.Gameplay.Config;
@@ -60,6 +61,9 @@ namespace MicroArena.Gameplay.Cards
         private float _decoyRemaining;
         private float _decoyDuration;
         private CardSkillVfx _vfx;
+
+        /// <summary>Raised when a card skill goes off (burn applied, chain lightning, kill drain, meteor, decoy). Audio listens; never changes state.</summary>
+        public event Action<CardSkillEvent> OnSkillTriggered;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetStaticMaterials()
@@ -203,6 +207,7 @@ namespace MicroArena.Gameplay.Cards
                     burn.AddStack(_config.MaxBurnStacks, _config.BurnDuration);
                     _vfx?.NotifyBurnApplied(target, burn.Stacks);
                 }
+                OnSkillTriggered?.Invoke(CardSkillEvent.BurnApplied);
             }
             if (_stack.ChainDamage > 0f && step == _config.ChainComboStep - 1)
             {
@@ -235,6 +240,7 @@ namespace MicroArena.Gameplay.Cards
             _query.Gather(origin, _config.ChainRange, _enemyLayers, _health.transform, _scratch);
             ChainTargets.Select(source, origin, _scratch, _config.ChainRange, _config.ChainTargets, _chain);
             _vfx?.SpawnChainLightning(origin, _chain);
+            OnSkillTriggered?.Invoke(CardSkillEvent.ChainLightning);
             float damage = _stack.ChainDamage;
             foreach (IDamageable target in _chain)
             {
@@ -251,6 +257,8 @@ namespace MicroArena.Gameplay.Cards
             if (_stack.DecoySeconds > 0f)
             {
                 PlaceDecoy(start, _stack.DecoySeconds);
+                _vfx?.SpawnDecoyFx(start);
+                OnSkillTriggered?.Invoke(CardSkillEvent.DecoyPlaced);
             }
             if (_stack.MeteorDamage > 0f)
             {
@@ -261,6 +269,7 @@ namespace MicroArena.Gameplay.Cards
                     Remaining = _config.MeteorDelay,
                     Marker = CreateMeteorMarker(ground),
                 });
+                OnSkillTriggered?.Invoke(CardSkillEvent.MeteorCast);
             }
         }
 
@@ -270,6 +279,7 @@ namespace MicroArena.Gameplay.Cards
             {
                 _health.Heal(_stack.KillHeal(_health.Max)); // ignored while Kaelen is dead
                 _vfx?.SpawnBloodKillDrain(died.Position);
+                OnSkillTriggered?.Invoke(CardSkillEvent.BloodDrain);
             }
         }
 
@@ -498,6 +508,7 @@ namespace MicroArena.Gameplay.Cards
                 return;
             }
             _vfx?.SpawnMeteorImpact(position, _config.MeteorRadius);
+            OnSkillTriggered?.Invoke(CardSkillEvent.MeteorImpact);
             Physics.SyncTransforms();
             _query.Gather(position, _config.MeteorRadius, _enemyLayers, _health.transform, _scratch);
             _chain.Clear();

@@ -719,6 +719,10 @@ namespace MicroArena.Gameplay.Editor
             uiObject.AddComponent<EndScreens>().Configure(ui.Feel, runState, director, ui.Font, ui.BoldFont);
 
             ArenaEnvironmentBuilder.ApplyToActiveScene(size, height, thickness);
+
+            // Polish T3: music and sound effects (clips from Assets/Audio, see AudioSceneSetup).
+            AudioSceneSetup.ApplyToArena(UnityEngine.SceneManagement.SceneManager.GetActiveScene(), AudioSceneSetup.EnsureConfig(), director, runState,
+                health, attack, kaelenObject.GetComponent<Dash>(), soulBurst, runner);
         }
 
         // URP Lit alpha blending (the other materials are opaque). Story 007: the blend factors, keywords and passes are

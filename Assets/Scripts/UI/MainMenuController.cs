@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using MicroArena.Gameplay.Audio;
 using MicroArena.Gameplay.Combat;
 using MicroArena.Gameplay.Config;
 using TMPro;
@@ -109,6 +110,10 @@ namespace MicroArena.UI
         private AudioClip _hoverClip;
         private AudioClip _clickClip;
         private AudioClip _startClip;
+        [SerializeField] private AudioDirector _audio;
+
+        /// <summary>Gives the menu the scene's audio director (menu music, UI sounds). Optional: without it the tones play.</summary>
+        public void SetAudio(AudioDirector audio) => _audio = audio;
 
         public void Configure(TMP_FontAsset font, TMP_FontAsset boldFont, PlayerConfig playerConfig,
             SoulBurstConfig soulBurstConfig, MainMenuShowcase showcase)
@@ -251,8 +256,10 @@ namespace MicroArena.UI
             return clip;
         }
 
-        private void PlaySfx(AudioClip clip, float pitch = 1f)
+        // The scene's AudioDirector plays the CC0 clip when one is assigned to the id; otherwise the procedural tone plays.
+        private void PlaySfx(SfxId id, AudioClip clip, float pitch = 1f)
         {
+            if (_audio != null && _audio.PlaySfx(id, pitch)) return;
             if (_sfxSource == null || clip == null) return;
             _sfxSource.pitch = pitch;
             _sfxSource.PlayOneShot(clip);
@@ -420,7 +427,7 @@ namespace MicroArena.UI
             btn.transition = Selectable.Transition.None;
             btn.onClick.AddListener(() =>
             {
-                if (index != 0) PlaySfx(_clickClip, 1f);
+                if (index != 0) PlaySfx(SfxId.UiClick, _clickClip, 1f);
                 onClick?.Invoke();
             });
 
@@ -557,7 +564,7 @@ namespace MicroArena.UI
             _selectedIndex = index;
             if (playSound && changed)
             {
-                PlaySfx(_hoverClip, 1f + index * 0.04f);
+                PlaySfx(SfxId.UiHover, _hoverClip, 1f + index * 0.04f);
             }
         }
 
@@ -742,7 +749,7 @@ namespace MicroArena.UI
                 {
                     bool next = !GameSettings.ScreenShakeEnabled;
                     GameSettings.ScreenShakeEnabled = next;
-                    PlaySfx(_clickClip, next ? 1.1f : 0.85f);
+                    PlaySfx(SfxId.UiClick, _clickClip, next ? 1.1f : 0.85f);
                     RefreshSettingsUi();
                 });
 
@@ -752,7 +759,7 @@ namespace MicroArena.UI
                 {
                     bool next = !GameSettings.FullscreenEnabled;
                     GameSettings.FullscreenEnabled = next;
-                    PlaySfx(_clickClip, next ? 1.1f : 0.85f);
+                    PlaySfx(SfxId.UiClick, _clickClip, next ? 1.1f : 0.85f);
                     RefreshSettingsUi();
                 });
 
@@ -770,7 +777,7 @@ namespace MicroArena.UI
             rstBtn.onClick.AddListener(() =>
             {
                 GameSettings.ResetRecords();
-                PlaySfx(_clickClip, 0.8f);
+                PlaySfx(SfxId.UiClick, _clickClip, 0.8f);
                 RefreshRecordLabels();
             });
             TextMeshProUGUI rstTxt = UiKit.CreateText("Txt", rstRect, "ĐẶT LẠI KỶ LỤC CHIẾN ĐẤU", _boldFont, 18f, RoseDanger, TextAlignmentOptions.Center);
@@ -874,7 +881,7 @@ namespace MicroArena.UI
             if (_activeModal == ModalKind.None) return;
             _activeModal = ModalKind.None;
             _modalBackdrop.SetActive(false);
-            PlaySfx(_clickClip, 0.9f);
+            PlaySfx(SfxId.UiClick, _clickClip, 0.9f);
         }
 
         private void RefreshSettingsUi()
@@ -919,7 +926,7 @@ namespace MicroArena.UI
         {
             if (_launching) return;
             _launching = true;
-            PlaySfx(_startClip, 1f);
+            PlaySfx(SfxId.UiStart, _startClip, 1f);
             GameSettings.RecordRunStarted();
             _showcase?.TriggerRandomAction();
             StartCoroutine(TransitionToArenaRoutine());
