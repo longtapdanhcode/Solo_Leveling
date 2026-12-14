@@ -29,10 +29,14 @@ Code: `Assets/Scripts/UI/MainMenuController.cs` → `BuildHeader()` (~dòng 343�
 (không khử răng cưa) nên vòng tròn có bậc thang; texture bị nén DXT nên emission vỡ khối; bloom làm rõ thêm.
 Code: `Assets/Scripts/Gameplay/Editor/ArenaEnvironmentBuilder.cs` → `GenerateArenaFloorTexture`, `SaveTexture`.
 
-- [ ] 2.1 Vẽ đường neon bằng khoảng cách mềm (smoothstep) → viền tròn mượt: vòng 1.85/6/14m, bát giác, nan hoa, vạch chia, viền ngoài
-- [ ] 2.2 Tăng texture sàn lên 2048, import không nén (hoặc chất lượng cao), lọc trilinear cho albedo + emission
-- [ ] 2.3 Thêm chi tiết: tấm sàn 2m có sắc độ hơi khác nhau, khe nối có vát, vết xước/mòn nhẹ, độ bóng ướt (smoothness map)
-- [ ] 2.4 Chạy lại Tools → MicroArena → Build Night City Arena Map, chụp ảnh trong Play Mode → `production/qa/evidence/polish/02-arena-floor.png`
+- [x] 2.1 Vẽ đường neon bằng khoảng cách mềm (smoothstep) → viền tròn mượt: vòng 1.85/6/14m, bát giác, nan hoa, vạch chia, viền ngoài
+      — DONE (2026-12-14, chưa commit): `GenerateArenaFloorTextures` + helper `Line/Band/Stripe/BoxCoverage`; thêm quầng sáng nhẹ quanh vòng sáng nhất
+- [x] 2.2 Tăng texture sàn lên 2048, import không nén (hoặc chất lượng cao), lọc trilinear cho albedo + emission
+      — DONE (2026-12-14, chưa commit): `SaveTexture(highQuality)` = CompressedHQ + Trilinear
+- [x] 2.3 Thêm chi tiết: tấm sàn 2m có sắc độ hơi khác nhau, khe nối có vát, vết xước/mòn nhẹ, độ bóng ướt (smoothness map)
+      — DONE (2026-12-14, chưa commit): smoothness nằm ở alpha của albedo (`UseAlbedoAlphaSmoothness`), vũng ướt bóng 0.88
+- [x] 2.4 Chạy lại Tools → MicroArena → Build Night City Arena Map, chụp ảnh trong Play Mode → `production/qa/evidence/polish/02-arena-floor.png`
+      — DONE (2026-12-14, owner chụp): build không lỗi (`02-arena-floor-build-log.png`), viền tròn mượt, lộ tấm sàn 2 m và vết loang
 
 ## T3. Nhạc nền và âm thanh hiệu ứng
 
